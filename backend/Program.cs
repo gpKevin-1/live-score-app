@@ -1,0 +1,96 @@
+using Npgsql;
+using ScoreBoard.Api.Hubs;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Render 會提供 PORT 環境變數，本機開發則維持預設埠號
+var port = Environment.GetEnvironmentVariable("PORT");
+if (!string.IsNullOrWhiteSpace(port))
+{
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+}
+
+// 取得 Neon 連線字串（優先讀環境變數 DATABASE_URL 或 ConnectionStrings:DefaultConnection）
+var rawConnString =
+    Environment.GetEnvironmentVariable("DATABASE_URL")
+    ?? builder.Configuration.GetConnectionString("DefaultConnection");
+
+var normalizedConn = NormalizePostgresConnectionString(rawConnString ?? "");
+if (!string.IsNullOrWhiteSpace(normalizedConn))
+{
+    builder.Services.AddSingleton(_ => new NpgsqlDataSourceBuilder(normalizedConn).Build());
+}
+
+// 1. 加入 CORS 政策，允許本機 Vue 與未來上線的 Vercel 網域
+var allowedOrigins = new List<string>
+{
+    "http://localhost:5173"
+};
+var vercelOrigin = Environment.GetEnvironmentVariable("FRONTEND_ORIGIN");
+if (!string.IsNullOrWhiteSpace(vercelOrigin))
+{
+    allowedOrigins.Add(vercelOrigin.TrimEnd('/'));
+}
+
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowVueApp", policy =>
+    {
+        policy.WithOrigins(allowedOrigins.ToArray())
+              .AllowAnyHeader()
+              .AllowAnyMethod()
+              .AllowCredentials();
+    });
+});
+
+// 2. 註冊 SignalR 服務
+builder.Services.AddSignalR();
+
+// 3. OpenAPI / Controller 服務
+builder.Services.AddOpenApi();
+builder.Services.AddControllers();
+
+var app = builder.Build();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+}
+
+// 僅在本機開發且未設定 Render PORT 時啟用 HTTPS 轉址
+if (string.IsNullOrWhiteSpace(port) && app.Environment.IsDevelopment())
+{
+    app.UseHttpsRedirection();
+}
+
+// 4. 套用 CORS 政策
+app.UseCors("AllowVueApp");
+
+app.UseRouting();
+
+// 5. 對應 SignalR Hub 端點
+app.MapHub<ScoreHub>("/scoreHub");
+
+app.MapControllers();
+
+app.Run();
+
+// 支援將 postgresql://user:pass@host/db?sslmode=require 轉成 Npgsql 接受的格式
+static string NormalizePostgresConnectionString(string conn)
+{
+    if (string.IsNullOrWhiteSpace(conn)) return string.Empty;
+    if (!conn.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) &&
+        !conn.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+    {
+        return conn;
+    }
+
+    var uri = new Uri(conn);
+    var userInfo = uri.UserInfo.Split(':', 2);
+    var username = Uri.UnescapeDataString(userInfo[0]);
+    var password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : "";
+    var database = uri.AbsolutePath.TrimStart('/');
+    var npgsqlPort = uri.Port > 0 ? uri.Port : 5432;
+
+    return $"Host={uri.Host};Port={npgsqlPort};Database={database};Username={username};Password={password};SSL Mode=Require;Trust Server Certificate=true";
+}
