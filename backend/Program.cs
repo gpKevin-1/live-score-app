@@ -21,15 +21,20 @@ if (!string.IsNullOrWhiteSpace(normalizedConn))
     builder.Services.AddSingleton(_ => new NpgsqlDataSourceBuilder(normalizedConn).Build());
 }
 
-// 1. 加入 CORS 政策，允許本機 Vue 與未來上線的 Vercel 網域
-var allowedOrigins = new List<string>
+// 1. 加入 CORS 政策，允許本機 Vue 與 Vercel 網域
+var allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 {
-    "http://localhost:5173"
+    "http://localhost:5173",
+    "https://live-score-app-blue.vercel.app"
 };
-var vercelOrigin = Environment.GetEnvironmentVariable("FRONTEND_ORIGIN");
-if (!string.IsNullOrWhiteSpace(vercelOrigin))
+
+var extraOrigins = Environment.GetEnvironmentVariable("FRONTEND_ORIGIN");
+if (!string.IsNullOrWhiteSpace(extraOrigins))
 {
-    allowedOrigins.Add(vercelOrigin.TrimEnd('/'));
+    foreach (var origin in extraOrigins.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    {
+        allowedOrigins.Add(origin.TrimEnd('/'));
+    }
 }
 
 builder.Services.AddCors(options =>
@@ -92,5 +97,29 @@ static string NormalizePostgresConnectionString(string conn)
     var database = uri.AbsolutePath.TrimStart('/');
     var npgsqlPort = uri.Port > 0 ? uri.Port : 5432;
 
-    return $"Host={uri.Host};Port={npgsqlPort};Database={database};Username={username};Password={password};SSL Mode=Require;Trust Server Certificate=true";
+    var sslMode = "Require";
+    var query = uri.Query.TrimStart('?');
+    if (!string.IsNullOrWhiteSpace(query))
+    {
+        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = pair.Split('=', 2);
+            if (kv.Length == 2 && kv[0].Equals("sslmode", StringComparison.OrdinalIgnoreCase))
+            {
+                var rawMode = Uri.UnescapeDataString(kv[1]).ToLowerInvariant();
+                sslMode = rawMode switch
+                {
+                    "disable" => "Disable",
+                    "allow" => "Allow",
+                    "prefer" => "Prefer",
+                    "require" => "Require",
+                    "verify-ca" => "VerifyCA",
+                    "verify-full" => "VerifyFull",
+                    _ => "Require"
+                };
+            }
+        }
+    }
+
+    return $"Host={uri.Host};Port={npgsqlPort};Database={database};Username={username};Password={password};SSL Mode={sslMode};Trust Server Certificate=true";
 }
