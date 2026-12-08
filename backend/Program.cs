@@ -21,11 +21,12 @@ if (!string.IsNullOrWhiteSpace(normalizedConn))
     builder.Services.AddSingleton(_ => new NpgsqlDataSourceBuilder(normalizedConn).Build());
 }
 
-// 1. 加入 CORS 政策，允許本機 Vue 與 Vercel 網域
-var allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+// 1. 加入 CORS 政策，允許本機 Vue、Vercel 網域與額外設定的 FRONTEND_ORIGIN
+var explicitOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 {
     "http://localhost:5173",
-    "https://live-score-app-blue.vercel.app"
+    "https://live-score-app-blue.vercel.app",
+    "https://live-score-ac3wbnzmk-gp-a2a9.vercel.app"
 };
 
 var extraOrigins = Environment.GetEnvironmentVariable("FRONTEND_ORIGIN");
@@ -33,7 +34,7 @@ if (!string.IsNullOrWhiteSpace(extraOrigins))
 {
     foreach (var origin in extraOrigins.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
     {
-        allowedOrigins.Add(origin.TrimEnd('/'));
+        explicitOrigins.Add(origin.TrimEnd('/'));
     }
 }
 
@@ -41,7 +42,21 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowVueApp", policy =>
     {
-        policy.WithOrigins(allowedOrigins.ToArray())
+        policy.SetIsOriginAllowed(origin =>
+        {
+            if (string.IsNullOrWhiteSpace(origin)) return false;
+
+            var trimmedOrigin = origin.TrimEnd('/');
+            if (explicitOrigins.Contains(trimmedOrigin)) return true;
+
+            if (Uri.TryCreate(trimmedOrigin, UriKind.Absolute, out var uri))
+            {
+                return uri.Host.Equals("live-score-app-blue.vercel.app", StringComparison.OrdinalIgnoreCase)
+                    || uri.Host.EndsWith(".vercel.app", StringComparison.OrdinalIgnoreCase);
+            }
+
+            return false;
+        })
               .AllowAnyHeader()
               .AllowAnyMethod()
               .AllowCredentials();
