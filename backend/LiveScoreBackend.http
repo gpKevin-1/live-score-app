@@ -1,0 +1,6 @@
+@LiveScoreBackend_HostAddress = http://localhost:5190
+
+GET {{LiveScoreBackend_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
