@@ -22,8 +22,8 @@ const router = createRouter({
       component: ManagerView
     },
     {
-      path: '/',            // 預設首頁可以直接導向大會看板或裁判端
-      redirect: '/board'
+      path: '/',            // 預設首頁可以直接導向管理者端
+      redirect: '/manager'
     }
   ]
 })

@@ -1,10 +1,39 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { useRoute } from 'vue-router'
 import * as signalR from '@microsoft/signalr'
 
+const route = useRoute()
 const hubUrl = import.meta.env.VITE_HUB_URL || "http://localhost:5190/scoreHub"
+const STORAGE_COURT_COUNT_KEY = 'manager_court_count_v1'
 
-// 房間固定為場地 ID：court_1, court_2, court_3
+const chineseNumbers = ['一', '二', '三', '四', '五', '六', '七', '八']
+
+const resolveCourtCount = () => {
+      const queryCount = Number(route.query.courts)
+      if (queryCount >= 1 && queryCount <= 8) {
+        localStorage.setItem(STORAGE_COURT_COUNT_KEY, String(queryCount))
+        return queryCount
+      }
+      const savedCount = Number(localStorage.getItem(STORAGE_COURT_COUNT_KEY))
+      if (savedCount >= 1 && savedCount <= 8) {
+        return savedCount
+      }
+      return 3
+}
+
+const totalCourts = ref(resolveCourtCount())
+
+const courtOptions = computed(() => {
+      return Array.from({ length: totalCourts.value }, (_, idx) => {
+        const num = idx + 1
+        return {
+          value: `court_${num}`,
+          label: `第${chineseNumbers[idx] || num}場地 (Court ${num})`
+        }
+      })
+})
+
 const currentCourtId = ref('court_1')
 const currentMatchId = ref('match_01')
 const teamAName = ref('載入中...')
@@ -21,7 +50,6 @@ const elapsedSeconds = ref(0)
 const isReadyForReferee = ref(false)
 const readyNotice = ref('')
 let timerInterval = null
-
 let connection = null
 
 const isValidTeamName = (name) => {
@@ -104,7 +132,27 @@ const formatTime = (totalSeconds) => {
       return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
 }
 
+const handleStorageSync = async (e) => {
+      if (e.key === STORAGE_COURT_COUNT_KEY && !route.query.courts) {
+        totalCourts.value = resolveCourtCount()
+        const isStillValid = courtOptions.value.some(opt => opt.value === currentCourtId.value)
+        if (!isStillValid) {
+          await changeCourt('court_1')
+        }
+      }
+}
+
 onMounted(async () => {
+      totalCourts.value = resolveCourtCount()
+
+      if (route.query.court) {
+        const requestedCourt = String(route.query.court)
+        const isValidCourt = courtOptions.value.some(opt => opt.value === requestedCourt)
+        currentCourtId.value = isValidCourt ? requestedCourt : 'court_1'
+      }
+
+      window.addEventListener('storage', handleStorageSync)
+
       connection = new signalR.HubConnectionBuilder()
         .withUrl(hubUrl)
         .withAutomaticReconnect()
@@ -120,7 +168,6 @@ onMounted(async () => {
         await connection.start()
         await connection.invoke("JoinCourt", currentCourtId.value)
         await fetchCourtState(currentCourtId.value)
-        console.log("裁判端：SignalR 連線成功！")
       } catch (err) {
         console.error("裁判端連線失敗: ", err)
       }
@@ -128,6 +175,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
       stopTimerInterval()
+      window.removeEventListener('storage', handleStorageSync)
 })
 
 const changeCourt = async (newCourtId) => {
@@ -207,8 +255,8 @@ const addScore = async (team) => {
         alert(`目前狀態為「${matchStatus.value}」，請先點擊「開始比賽」或「繼續比賽」才能計分！`)
         return
       }
-      if (team === 'A') { scoreA.value++; server.value = 'A'; }
-      else { scoreB.value++; server.value = 'B'; }
+      if (team === 'A') { scoreA.value++; server.value = 'A' }
+      else { scoreB.value++; server.value = 'B' }
       await broadcastScore()
 }
 
@@ -217,19 +265,20 @@ const minusScore = async (team) => {
         alert(`目前狀態為「${matchStatus.value}」，無法修改分數！`)
         return
       }
-      if (team === 'A' && scoreA.value > 0) scoreA.value--;
-      if (team === 'B' && scoreB.value > 0) scoreB.value--;
+      if (team === 'A' && scoreA.value > 0) scoreA.value--
+      if (team === 'B' && scoreB.value > 0) scoreB.value--
       await broadcastScore()
 }
 
 const resetScore = async () => {
       if (!confirm("確定要重置當前局的分數與時間嗎？")) return
-      scoreA.value = 0; scoreB.value = 0;
-      elapsedSeconds.value = 0;
-      matchStatus.value = '準備中';
-      isReadyForReferee.value = false;
-      readyNotice.value = '';
-      stopTimerInterval();
+      scoreA.value = 0
+      scoreB.value = 0
+      elapsedSeconds.value = 0
+      matchStatus.value = '準備中'
+      isReadyForReferee.value = false
+      readyNotice.value = ''
+      stopTimerInterval()
       await broadcastScore()
 }
 </script>
@@ -241,9 +290,9 @@ const resetScore = async () => {
             <div class="match-selector">
                 <label>選擇執法場地：</label>
                 <select v-model="currentCourtId" @change="changeCourt(currentCourtId)" class="select-box">
-                    <option value="court_1">第一場地 (Court 1)</option>
-                    <option value="court_2">第二場地 (Court 2)</option>
-                    <option value="court_3">第三場地 (Court 3)</option>
+                    <option v-for="opt in courtOptions" :key="opt.value" :value="opt.value">
+                        {{ opt.label }}
+                    </option>
                 </select>
                 <span class="match-id-pill">賽事編號：{{ currentMatchId }}</span>
             </div>
@@ -311,6 +360,7 @@ const resetScore = async () => {
         display: flex;
         justify-content: center;
         align-items: center;
+        flex-wrap: wrap;
         gap: 10px;
     }
 

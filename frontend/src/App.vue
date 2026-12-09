@@ -7,11 +7,11 @@ import { RouterLink, RouterView } from 'vue-router'
     <!-- 全域導航列：方便切換不同視角 -->
     <nav class="global-navbar">
       <div class="nav-brand">🏸 智能羽球賽事同步系統</div>
-      <div class="nav-links">
+      <!--<div class="nav-links">
         <RouterLink to="/manager" class="nav-btn">📋 大會管理統籌端</RouterLink>
         <RouterLink to="/admin" class="nav-btn">⚡ 裁判計分端</RouterLink>
         <RouterLink to="/board" class="nav-btn">🏆 觀眾大看板端</RouterLink>
-      </div>
+      </div>-->
     </nav>
 
     <!-- 路由視圖切換區 -->
