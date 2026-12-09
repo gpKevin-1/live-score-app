@@ -1,0 +1,365 @@
+<script setup>
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { useRoute } from 'vue-router'
+import * as signalR from '@microsoft/signalr'
+
+const route = useRoute()
+const hubUrl = import.meta.env.VITE_HUB_URL || "http://localhost:5190/scoreHub"
+const STORAGE_COURT_COUNT_KEY = 'manager_court_count_v1'
+
+const chineseNumbers = ['一', '二', '三', '四', '五', '六', '七', '八']
+
+const resolveCourtCount = () => {
+      const queryCount = Number(route.query.courts)
+      if (queryCount >= 1 && queryCount <= 8) {
+        localStorage.setItem(STORAGE_COURT_COUNT_KEY, String(queryCount))
+        return queryCount
+      }
+      const savedCount = Number(localStorage.getItem(STORAGE_COURT_COUNT_KEY))
+      if (savedCount >= 1 && savedCount <= 8) {
+        return savedCount
+      }
+      return 3
+}
+
+const totalCourts = ref(resolveCourtCount())
+
+const courtOptions = computed(() => {
+      return Array.from({ length: totalCourts.value }, (_, idx) => {
+        const num = idx + 1
+        return {
+          value: `court_${num}`,
+          label: `第${chineseNumbers[idx] || num}場地 (Court ${num})`
+        }
+      })
+})
+
+const selectedCourtId = ref('court_1')
+const currentMatchId = ref('match_01')
+const eventCategory = ref('男子單打')
+const roundName = ref('預賽 / 小組賽')
+const teamAName = ref('載入中...')
+const teamBName = ref('載入中...')
+const scoreA = ref(0)
+const scoreB = ref(0)
+const setA = ref(0)
+const setB = ref(0)
+const currentSet = ref(1)
+const server = ref('A')
+const matchStatus = ref('準備中')
+const elapsedSeconds = ref(0)
+
+let connection = null
+
+const matchTitleDisplay = computed(() => {
+      const cat = eventCategory.value || '男子單打'
+      const rd = roundName.value || '預賽 / 小組賽'
+      return `${cat} ${rd}`
+})
+
+const formatTime = (totalSeconds) => {
+      const mins = Math.floor(totalSeconds / 60)
+      const secs = totalSeconds % 60
+      return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
+}
+
+const applyCourtState = (state) => {
+      if (!state) return
+      currentMatchId.value = state.matchId || ''
+      eventCategory.value = state.eventCategory || '男子單打'
+      roundName.value = state.round || '預賽 / 小組賽'
+      scoreA.value = state.teamAScore ?? 0
+      scoreB.value = state.teamBScore ?? 0
+      setA.value = state.setA ?? 0
+      setB.value = state.setB ?? 0
+      currentSet.value = state.currentSet ?? 1
+      server.value = state.server ?? 'A'
+      teamAName.value = state.teamAName || '未設定隊伍 A'
+      teamBName.value = state.teamBName || '未設定隊伍 B'
+      matchStatus.value = state.status || '準備中'
+      elapsedSeconds.value = state.elapsedSeconds ?? 0
+}
+
+const fetchBoardState = async (courtId) => {
+      try {
+        const state = await connection.invoke("GetCourtInfo", courtId)
+        applyCourtState(state)
+      } catch (err) {
+        console.error("看板端取得場地資訊失敗: ", err)
+      }
+}
+
+const handleStorageSync = async (e) => {
+      if (e.key === STORAGE_COURT_COUNT_KEY && !route.query.courts) {
+        totalCourts.value = resolveCourtCount()
+        const isStillValid = courtOptions.value.some(opt => opt.value === selectedCourtId.value)
+        if (!isStillValid) {
+          await switchBoardCourt('court_1')
+        }
+      }
+}
+
+onMounted(async () => {
+      totalCourts.value = resolveCourtCount()
+
+      if (route.query.court) {
+        const requestedCourt = String(route.query.court)
+        const isValidCourt = courtOptions.value.some(opt => opt.value === requestedCourt)
+        selectedCourtId.value = isValidCourt ? requestedCourt : 'court_1'
+      }
+
+      window.addEventListener('storage', handleStorageSync)
+
+      connection = new signalR.HubConnectionBuilder()
+        .withUrl(hubUrl)
+        .withAutomaticReconnect()
+        .build()
+
+      connection.on("ReceiveScoreUpdate", (state) => {
+        if (state.courtId === selectedCourtId.value) {
+          applyCourtState(state)
+        }
+      })
+
+      try {
+        await connection.start()
+        await connection.invoke("JoinCourt", selectedCourtId.value)
+        await fetchBoardState(selectedCourtId.value)
+      } catch (err) {
+        console.error("連線失敗: ", err)
+      }
+})
+
+onUnmounted(() => {
+      window.removeEventListener('storage', handleStorageSync)
+})
+
+const switchBoardCourt = async (newCourtId) => {
+      if (connection && connection.state === signalR.HubConnectionState.Connected) {
+        try {
+          await connection.invoke("LeaveCourt", selectedCourtId.value)
+          selectedCourtId.value = newCourtId
+          eventCategory.value = '載入中...'
+          roundName.value = ''
+          teamAName.value = '載入中...'
+          teamBName.value = '載入中...'
+          scoreA.value = 0
+          scoreB.value = 0
+          setA.value = 0
+          setB.value = 0
+          currentSet.value = 1
+          matchStatus.value = '準備中'
+          elapsedSeconds.value = 0
+
+          await connection.invoke("JoinCourt", selectedCourtId.value)
+          await fetchBoardState(selectedCourtId.value)
+        } catch (err) {
+          console.error("切換場地失敗: ", err)
+        }
+      }
+}
+</script>
+
+<template>
+    <div class="board-container">
+        <header class="header">
+            <h1>🏆 現場即時比分大看板 (Live View)</h1>
+            <div class="event-banner">{{ matchTitleDisplay }}</div>
+
+            <div class="court-selector">
+                <label>選擇觀看場地：</label>
+                <select v-model="selectedCourtId" @change="switchBoardCourt(selectedCourtId)" class="select-board">
+                    <option v-for="opt in courtOptions" :key="opt.value" :value="opt.value">
+                        {{ opt.label }}
+                    </option>
+                </select>
+                <span v-if="currentMatchId" class="match-tag">{{ currentMatchId }}</span>
+            </div>
+
+            <div class="board-status-bar">
+                <span class="status-pill" :class="matchStatus">
+                    {{ matchStatus === '進行中' ? '🔴 實況進行中' : matchStatus === '中場暫停' ? '⏸ 中場暫停' : matchStatus === '已結束' ? '🏁 比賽已結束' : '⏳ 賽事準備中' }}
+                </span>
+                <span class="set-indicator">第 {{ currentSet }} 局（局數 {{ setA }} : {{ setB }}）</span>
+                <span class="board-timer">⏱️ {{ formatTime(elapsedSeconds) }}</span>
+            </div>
+        </header>
+
+        <div class="scoreboard">
+            <div class="team-card" :class="{ 'serving': server === 'A' && matchStatus === '進行中' }">
+                <div v-if="server === 'A' && matchStatus === '進行中'" class="server-tag">🏸 發球中</div>
+                <h2 class="team-name">{{ teamAName }}</h2>
+                <div class="set-score-sub">{{ setA }} 局</div>
+                <div class="score-box">{{ scoreA }}</div>
+            </div>
+
+            <div class="vs-divider">VS</div>
+
+            <div class="team-card" :class="{ 'serving': server === 'B' && matchStatus === '進行中' }">
+                <div v-if="server === 'B' && matchStatus === '進行中'" class="server-tag">🏸 發球中</div>
+                <h2 class="team-name">{{ teamBName }}</h2>
+                <div class="set-score-sub">{{ setB }} 局</div>
+                <div class="score-box">{{ scoreB }}</div>
+            </div>
+        </div>
+    </div>
+</template>
+
+<style scoped>
+    .board-container {
+        max-width: 900px;
+        margin: 30px auto;
+        padding: 30px;
+        background-color: #0f172a;
+        color: white;
+        border-radius: 20px;
+        text-align: center;
+        font-family: sans-serif;
+    }
+
+    .event-banner {
+        display: inline-block;
+        margin-top: 8px;
+        padding: 6px 18px;
+        border-radius: 999px;
+        background: #1e293b;
+        border: 1px solid #38bdf8;
+        color: #7dd3fc;
+        font-size: 20px;
+        font-weight: bold;
+    }
+
+    .court-selector {
+        margin: 15px 0;
+        font-size: 16px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .select-board {
+        padding: 6px 14px;
+        font-size: 16px;
+        border-radius: 6px;
+        background: #1e293b;
+        color: white;
+        border: 1px solid #475569;
+    }
+
+    .match-tag {
+        background: #334155;
+        color: #94a3b8;
+        padding: 4px 10px;
+        border-radius: 6px;
+        font-size: 13px;
+        font-family: monospace;
+    }
+
+    .board-status-bar {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 16px;
+        margin-top: 15px;
+    }
+
+    .status-pill {
+        padding: 6px 16px;
+        border-radius: 20px;
+        font-weight: bold;
+        font-size: 14px;
+        background: #334155;
+        color: #e2e8f0;
+    }
+
+        .status-pill.進行中 {
+            background-color: #22c55e;
+            color: white;
+        }
+
+        .status-pill.中場暫停 {
+            background-color: #f59e0b;
+            color: white;
+        }
+
+        .status-pill.已結束 {
+            background-color: #ef4444;
+            color: white;
+        }
+
+    .set-indicator {
+        font-size: 15px;
+        font-weight: bold;
+        color: #cbd5e1;
+        background: #1e293b;
+        padding: 5px 14px;
+        border-radius: 16px;
+    }
+
+    .board-timer {
+        font-size: 20px;
+        font-weight: bold;
+        font-family: monospace;
+        color: #facc15;
+    }
+
+    .scoreboard {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 30px;
+        margin-top: 30px;
+    }
+
+    .team-card {
+        flex: 1;
+        background: #1e293b;
+        padding: 25px;
+        border-radius: 16px;
+        border: 3px solid transparent;
+        position: relative;
+    }
+
+        .team-card.serving {
+            border-color: #10b981;
+            background-color: #064e3b;
+        }
+
+    .server-tag {
+        position: absolute;
+        top: 15px;
+        right: 20px;
+        background-color: #10b981;
+        color: white;
+        padding: 4px 12px;
+        border-radius: 6px;
+        font-size: 14px;
+    }
+
+    .team-name {
+        font-size: 22px;
+        margin-bottom: 6px;
+        color: #e2e8f0;
+    }
+
+    .set-score-sub {
+        font-size: 14px;
+        color: #94a3b8;
+        margin-bottom: 6px;
+    }
+
+    .score-box {
+        font-size: 100px;
+        font-weight: bold;
+        color: #facc15;
+        margin: 10px 0;
+    }
+
+    .vs-divider {
+        font-size: 32px;
+        font-weight: bold;
+        color: #64748b;
+    }
+</style>
