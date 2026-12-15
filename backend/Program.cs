@@ -1,5 +1,7 @@
 using Npgsql;
 using ScoreBoard.Api.Hubs;
+using System;
+using System.Collections.Generic;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -136,5 +138,5 @@ static string NormalizePostgresConnectionString(string conn)
         }
     }
 
-    return $"Host={uri.Host};Port={npgsqlPort};Database={database};Username={username};Password={password};SSL Mode={sslMode};Trust Server Certificate=true";
+    return $"Host={uri.Host};Port={npgsqlPort};Database={database};Username={username};Password={password};SSL Mode={sslMode}";
 }
