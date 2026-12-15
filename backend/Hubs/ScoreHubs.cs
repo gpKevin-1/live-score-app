@@ -14,8 +14,8 @@ namespace ScoreBoard.Api.Hubs
         public int SetB { get; set; } = 0;
         public int CurrentSet { get; set; } = 1;
         public string Server { get; set; } = "A";
-        public string TeamAName { get; set; } = "尚未設定隊伍 A";
-        public string TeamBName { get; set; } = "尚未設定隊伍 B";
+        public string TeamAName { get; set; } = "";
+        public string TeamBName { get; set; } = "";
         public string Status { get; set; } = "準備中";
         public int ElapsedSeconds { get; set; } = 0;
         public string EventCategory { get; set; } = "";
@@ -79,8 +79,8 @@ namespace ScoreBoard.Api.Hubs
                             SetB = reader.GetInt32(5),
                             CurrentSet = reader.GetInt32(6),
                             Server = reader.IsDBNull(7) ? "A" : reader.GetString(7),
-                            TeamAName = reader.IsDBNull(8) ? "尚未設定隊伍 A" : reader.GetString(8),
-                            TeamBName = reader.IsDBNull(9) ? "尚未設定隊伍 B" : reader.GetString(9),
+                            TeamAName = reader.IsDBNull(8) ? "" : reader.GetString(8),
+                            TeamBName = reader.IsDBNull(9) ? "" : reader.GetString(9),
                             Status = reader.IsDBNull(10) ? "準備中" : reader.GetString(10),
                             ElapsedSeconds = reader.GetInt32(11),
                             IsReadyForReferee = false
@@ -99,7 +99,9 @@ namespace ScoreBoard.Api.Hubs
             var defaultState = new MatchState
             {
                 CourtId = courtId,
-                MatchId = courtId == "court_1" ? "match_01" : courtId == "court_2" ? "match_02" : "match_03"
+                MatchId = courtId == "court_1" ? "match_01" : courtId == "court_2" ? "match_02" : "match_03",
+                TeamAName = "",
+                TeamBName = ""
             };
 
             _courts[courtId] = defaultState;
@@ -159,8 +161,8 @@ namespace ScoreBoard.Api.Hubs
                 cmd.Parameters.AddWithValue("team_b_sets", state.SetB);
                 cmd.Parameters.AddWithValue("current_set", state.CurrentSet);
                 cmd.Parameters.AddWithValue("serving_team", string.IsNullOrWhiteSpace(state.Server) ? "A" : state.Server);
-                cmd.Parameters.AddWithValue("team_a_name", string.IsNullOrWhiteSpace(state.TeamAName) ? "尚未設定隊伍 A" : state.TeamAName);
-                cmd.Parameters.AddWithValue("team_b_name", string.IsNullOrWhiteSpace(state.TeamBName) ? "尚未設定隊伍 B" : state.TeamBName);
+                cmd.Parameters.AddWithValue("team_a_name", state.TeamAName ?? "");
+                cmd.Parameters.AddWithValue("team_b_name", state.TeamBName ?? "");
                 cmd.Parameters.AddWithValue("status", string.IsNullOrWhiteSpace(state.Status) ? "準備中" : state.Status);
                 cmd.Parameters.AddWithValue("elapsed_seconds", state.ElapsedSeconds);
 

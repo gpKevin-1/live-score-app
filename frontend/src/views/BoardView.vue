@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import * as signalR from '@microsoft/signalr'
 
 const route = useRoute()
-const hubUrl = import.meta.env.VITE_HUB_URL || "http://localhost:5190/scoreHub"
+const hubUrl = import.meta.env.VITE_HUB_URL || 'http://localhost:5190/scoreHub'
 const STORAGE_COURT_COUNT_KEY = 'manager_court_count_v1'
 
 const chineseNumbers = ['一', '二', '三', '四', '五', '六', '七', '八']
@@ -35,7 +35,7 @@ const courtOptions = computed(() => {
 })
 
 const selectedCourtId = ref('court_1')
-const currentMatchId = ref('match_01')
+const currentMatchId = ref('')
 const eventCategory = ref('男子單打')
 const roundName = ref('預賽 / 小組賽')
 const teamAName = ref('載入中...')
@@ -50,42 +50,100 @@ const matchStatus = ref('準備中')
 const elapsedSeconds = ref(0)
 
 let connection = null
+let requestSeq = 0
 
 const matchTitleDisplay = computed(() => {
-      const cat = eventCategory.value || '男子單打'
-      const rd = roundName.value || '預賽 / 小組賽'
-      return `${cat} ${rd}`
+      const cat = String(eventCategory.value || '').trim()
+      const rd = String(roundName.value || '').trim()
+      if (cat && rd) return `${cat} · ${rd}`
+      return cat || rd || '賽事進行中'
 })
 
 const formatTime = (totalSeconds) => {
-      const mins = Math.floor(totalSeconds / 60)
-      const secs = totalSeconds % 60
+      const safeSec = Math.max(0, Number(totalSeconds) || 0)
+      const mins = Math.floor(safeSec / 60)
+      const secs = safeSec % 60
       return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
 }
 
 const applyCourtState = (state) => {
       if (!state) return
-      currentMatchId.value = state.matchId || ''
-      eventCategory.value = state.eventCategory || '男子單打'
-      roundName.value = state.round || '預賽 / 小組賽'
+
+      if (Object.prototype.hasOwnProperty.call(state, 'matchId')) {
+        currentMatchId.value = state.matchId || ''
+      }
+
+      // 組別與階段名稱：有傳入非空字串就更新，避免空值誤覆蓋
+      if (typeof state.eventCategory === 'string' && state.eventCategory.trim() !== '') {
+        eventCategory.value = state.eventCategory.trim()
+      }
+      if (typeof state.round === 'string' && state.round.trim() !== '') {
+        roundName.value = state.round.trim()
+      }
+
       scoreA.value = state.teamAScore ?? 0
       scoreB.value = state.teamBScore ?? 0
       setA.value = state.setA ?? 0
       setB.value = state.setB ?? 0
       currentSet.value = state.currentSet ?? 1
       server.value = state.server ?? 'A'
-      teamAName.value = state.teamAName || '未設定隊伍 A'
-      teamBName.value = state.teamBName || '未設定隊伍 B'
+
+      if (typeof state.teamAName === 'string' && state.teamAName.trim() !== '') {
+        teamAName.value = state.teamAName.trim()
+      } else if (!currentMatchId.value) {
+        teamAName.value = '等待指派隊伍 A'
+      }
+
+      if (typeof state.teamBName === 'string' && state.teamBName.trim() !== '') {
+        teamBName.value = state.teamBName.trim()
+      } else if (!currentMatchId.value) {
+        teamBName.value = '等待指派隊伍 B'
+      }
+
       matchStatus.value = state.status || '準備中'
       elapsedSeconds.value = state.elapsedSeconds ?? 0
 }
 
 const fetchBoardState = async (courtId) => {
+      if (!connection || connection.state !== signalR.HubConnectionState.Connected) return
+      const seq = ++requestSeq
       try {
-        const state = await connection.invoke("GetCourtInfo", courtId)
+        const state = await connection.invoke('GetCourtInfo', courtId)
+        if (seq !== requestSeq || courtId !== selectedCourtId.value) return
         applyCourtState(state)
       } catch (err) {
-        console.error("看板端取得場地資訊失敗: ", err)
+        console.error('看板端取得場地資訊失敗: ', err)
+      }
+}
+
+const switchBoardCourt = async (newCourtId) => {
+      if (!newCourtId) return
+      const prevCourtId = selectedCourtId.value
+      selectedCourtId.value = newCourtId
+      const seq = ++requestSeq
+
+      teamAName.value = '載入中...'
+      teamBName.value = '載入中...'
+      scoreA.value = 0
+      scoreB.value = 0
+      setA.value = 0
+      setB.value = 0
+      currentSet.value = 1
+      matchStatus.value = '準備中'
+      elapsedSeconds.value = 0
+
+      if (connection && connection.state === signalR.HubConnectionState.Connected) {
+        try {
+          if (prevCourtId && prevCourtId !== newCourtId) {
+            await connection.invoke('LeaveCourt', prevCourtId)
+          }
+          await connection.invoke('JoinCourt', newCourtId)
+          if (seq === requestSeq) {
+            await fetchBoardState(newCourtId)
+          }
+        } catch (err) {
+          console.error('切換場地失敗: ', err)
+        }
       }
 }
 
@@ -115,49 +173,43 @@ onMounted(async () => {
         .withAutomaticReconnect()
         .build()
 
-      connection.on("ReceiveScoreUpdate", (state) => {
-        if (state.courtId === selectedCourtId.value) {
+      connection.on('ReceiveScoreUpdate', (state) => {
+        if (state && state.courtId === selectedCourtId.value) {
           applyCourtState(state)
+        }
+      })
+
+      connection.onreconnected(async () => {
+        try {
+          await connection.invoke('JoinCourt', selectedCourtId.value)
+          await fetchBoardState(selectedCourtId.value)
+        } catch (err) {
+          console.error('重新連線後同步場地狀態失敗: ', err)
         }
       })
 
       try {
         await connection.start()
-        await connection.invoke("JoinCourt", selectedCourtId.value)
+        await connection.invoke('JoinCourt', selectedCourtId.value)
         await fetchBoardState(selectedCourtId.value)
       } catch (err) {
-        console.error("連線失敗: ", err)
+        console.error('連線失敗: ', err)
       }
 })
 
-onUnmounted(() => {
+onUnmounted(async () => {
       window.removeEventListener('storage', handleStorageSync)
-})
-
-const switchBoardCourt = async (newCourtId) => {
-      if (connection && connection.state === signalR.HubConnectionState.Connected) {
+      if (connection) {
         try {
-          await connection.invoke("LeaveCourt", selectedCourtId.value)
-          selectedCourtId.value = newCourtId
-          eventCategory.value = '載入中...'
-          roundName.value = ''
-          teamAName.value = '載入中...'
-          teamBName.value = '載入中...'
-          scoreA.value = 0
-          scoreB.value = 0
-          setA.value = 0
-          setB.value = 0
-          currentSet.value = 1
-          matchStatus.value = '準備中'
-          elapsedSeconds.value = 0
-
-          await connection.invoke("JoinCourt", selectedCourtId.value)
-          await fetchBoardState(selectedCourtId.value)
+          if (connection.state === signalR.HubConnectionState.Connected) {
+            await connection.invoke('LeaveCourt', selectedCourtId.value)
+          }
+          await connection.stop()
         } catch (err) {
-          console.error("切換場地失敗: ", err)
+          console.warn('關閉 SignalR 連線時發生錯誤: ', err)
         }
       }
-}
+})
 </script>
 
 <template>
@@ -167,8 +219,11 @@ const switchBoardCourt = async (newCourtId) => {
             <div class="event-banner">{{ matchTitleDisplay }}</div>
 
             <div class="court-selector">
-                <label>選擇觀看場地：</label>
-                <select v-model="selectedCourtId" @change="switchBoardCourt(selectedCourtId)" class="select-board">
+                <label for="board-court-select">選擇觀看場地：</label>
+                <select id="board-court-select"
+                        v-model="selectedCourtId"
+                        @change="switchBoardCourt(selectedCourtId)"
+                        class="select-board">
                     <option v-for="opt in courtOptions" :key="opt.value" :value="opt.value">
                         {{ opt.label }}
                     </option>
@@ -178,7 +233,15 @@ const switchBoardCourt = async (newCourtId) => {
 
             <div class="board-status-bar">
                 <span class="status-pill" :class="matchStatus">
-                    {{ matchStatus === '進行中' ? '🔴 實況進行中' : matchStatus === '中場暫停' ? '⏸ 中場暫停' : matchStatus === '已結束' ? '🏁 比賽已結束' : '⏳ 賽事準備中' }}
+                    {{
+            matchStatus === '進行中'
+              ? '🔴 實況進行中'
+              : matchStatus === '中場暫停'
+                ? '⏸ 中場暫停'
+                : matchStatus === '已結束'
+                  ? '🏁 比賽已結束'
+                  : '⏳ 賽事準備中'
+                    }}
                 </span>
                 <span class="set-indicator">第 {{ currentSet }} 局（局數 {{ setA }} : {{ setB }}）</span>
                 <span class="board-timer">⏱️ {{ formatTime(elapsedSeconds) }}</span>
@@ -186,19 +249,17 @@ const switchBoardCourt = async (newCourtId) => {
         </header>
 
         <div class="scoreboard">
-            <div class="team-card" :class="{ 'serving': server === 'A' && matchStatus === '進行中' }">
+            <div class="team-card" :class="{ serving: server === 'A' && matchStatus === '進行中' }">
                 <div v-if="server === 'A' && matchStatus === '進行中'" class="server-tag">🏸 發球中</div>
                 <h2 class="team-name">{{ teamAName }}</h2>
-                <div class="set-score-sub">{{ setA }} 局</div>
                 <div class="score-box">{{ scoreA }}</div>
             </div>
 
             <div class="vs-divider">VS</div>
 
-            <div class="team-card" :class="{ 'serving': server === 'B' && matchStatus === '進行中' }">
+            <div class="team-card" :class="{ serving: server === 'B' && matchStatus === '進行中' }">
                 <div v-if="server === 'B' && matchStatus === '進行中'" class="server-tag">🏸 發球中</div>
                 <h2 class="team-name">{{ teamBName }}</h2>
-                <div class="set-score-sub">{{ setB }} 局</div>
                 <div class="score-box">{{ scoreB }}</div>
             </div>
         </div>
