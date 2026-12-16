@@ -21,42 +21,43 @@ const isCourtsSectionExpanded = ref(true)
 const isHistorySectionExpanded = ref(true)
 
 const goToRegistrationHome = () => {
-      router.push('/register')
+          const targetUrl = router.resolve('/register').href
+          window.open(targetUrl, '_blank', 'noopener,noreferrer')
 }
 
 const goToDrawSettings = () => {
-      router.push('/draw')
+          router.push('/draw')
 }
 
 const createEmptyCourt = (index) => ({
-      courtId: `court_${index}`,
-      name: `第 ${index} 場地 (Court ${index})`,
-      matchId: 'match_00',
-      eventCategory: '男子單打',
-      round: '預賽 / 小組賽',
-      assignedAdmin: '尚未指派',
-      teamA: '',
-      teamB: '',
-      teamAEntryId: null,
-      teamBEntryId: null,
-      scoreA: 0,
-      scoreB: 0,
-      setA: 0,
-      setB: 0,
-      currentSet: 1,
-      server: 'A',
-      status: '準備中',
-      elapsedSeconds: 0,
-      isSaved: false,
-      isReadyForReferee: false
+          courtId: `court_${index}`,
+          name: `第 ${index} 場地 (Court ${index})`,
+          matchId: 'match_00',
+          eventCategory: '男子單打',
+          round: '預賽 / 小組賽',
+          assignedAdmin: '尚未指派',
+          teamA: '',
+          teamB: '',
+          teamAEntryId: null,
+          teamBEntryId: null,
+          scoreA: 0,
+          scoreB: 0,
+          setA: 0,
+          setB: 0,
+          currentSet: 1,
+          server: 'A',
+          status: '準備中',
+          elapsedSeconds: 0,
+          isSaved: false,
+          isReadyForReferee: false
 })
 
 const getDefaultCourts = (count = 3) => {
-      const result = []
-      for (let i = 1; i <= count; i++) {
-        result.push(createEmptyCourt(i))
-      }
-      return result
+          const result = []
+          for (let i = 1; i <= count; i++) {
+            result.push(createEmptyCourt(i))
+          }
+          return result
 }
 
 const getDefaultWaitingMatches = () => []
@@ -68,7 +69,7 @@ const isClearedBefore = ref(localStorage.getItem(STORAGE_CLEARED_KEY) === 'true'
 const courts = ref(getDefaultCourts(courtCount.value))
 
 const customBaseOrigin = ref(
-      typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173'
+          typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173'
 )
 const boardQrCanvas = ref(null)
 const adminQrCanvas = ref(null)
@@ -77,184 +78,184 @@ const isTimetableOpen = ref(false)
 const timetableSyncNonce = ref(0)
 
 const boardUrl = computed(() => {
-      const cleanOrigin = (customBaseOrigin.value || '').trim().replace(/\/+$/, '')
-      return `${cleanOrigin}/board?courts=${courtCount.value}`
+          const cleanOrigin = (customBaseOrigin.value || '').trim().replace(/\/+$/, '')
+          return `${cleanOrigin}/board?courts=${courtCount.value}`
 })
 
 const adminUrl = computed(() => {
-      const cleanOrigin = (customBaseOrigin.value || '').trim().replace(/\/+$/, '')
-      return `${cleanOrigin}/admin?courts=${courtCount.value}`
+          const cleanOrigin = (customBaseOrigin.value || '').trim().replace(/\/+$/, '')
+          return `${cleanOrigin}/admin?courts=${courtCount.value}`
 })
 
 const buildQrMatrix = (text) => {
-      const bytes = new TextEncoder().encode(text)
-      const bitLen = bytes.length * 8
+          const bytes = new TextEncoder().encode(text)
+          const bitLen = bytes.length * 8
 
-      const capacities = [
-        { version: 1, size: 21, dataBytes: 19 },
-        { version: 2, size: 25, dataBytes: 34 },
-        { version: 3, size: 29, dataBytes: 55 },
-        { version: 4, size: 33, dataBytes: 80 },
-        { version: 5, size: 37, dataBytes: 108 },
-        { version: 6, size: 41, dataBytes: 136 },
-        { version: 7, size: 45, dataBytes: 156 },
-        { version: 8, size: 49, dataBytes: 194 },
-        { version: 9, size: 53, dataBytes: 232 },
-        { version: 10, size: 57, dataBytes: 274 }
-      ]
+          const capacities = [
+            { version: 1, size: 21, dataBytes: 19 },
+            { version: 2, size: 25, dataBytes: 34 },
+            { version: 3, size: 29, dataBytes: 55 },
+            { version: 4, size: 33, dataBytes: 80 },
+            { version: 5, size: 37, dataBytes: 108 },
+            { version: 6, size: 41, dataBytes: 136 },
+            { version: 7, size: 45, dataBytes: 156 },
+            { version: 8, size: 49, dataBytes: 194 },
+            { version: 9, size: 53, dataBytes: 232 },
+            { version: 10, size: 57, dataBytes: 274 }
+          ]
 
-      const spec =
-        capacities.find((c) => bytes.length + 3 <= c.dataBytes) ||
-        capacities[capacities.length - 1]
-      const size = spec.size
-      const matrix = Array.from({ length: size }, () => Array(size).fill(null))
-      const reserved = Array.from({ length: size }, () => Array(size).fill(false))
+          const spec =
+            capacities.find((c) => bytes.length + 3 <= c.dataBytes) ||
+            capacities[capacities.length - 1]
+          const size = spec.size
+          const matrix = Array.from({ length: size }, () => Array(size).fill(null))
+          const reserved = Array.from({ length: size }, () => Array(size).fill(false))
 
-      const placeFinder = (row, col) => {
-        for (let r = -1; r <= 7; r++) {
-          for (let c = -1; c <= 7; c++) {
-            const rr = row + r
-            const cc = col + c
-            if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue
-            const isBorder = r === -1 || r === 7 || c === -1 || c === 7
-            const isOuter = r === 0 || r === 6 || c === 0 || c === 6
-            const isCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4
-            matrix[rr][cc] = !isBorder && (isOuter || isCenter)
-            reserved[rr][cc] = true
-          }
-        }
-      }
-
-      placeFinder(0, 0)
-      placeFinder(0, size - 7)
-      placeFinder(size - 7, 0)
-
-      for (let i = 8; i < size - 8; i++) {
-        const val = i % 2 === 0
-        if (!reserved[6][i]) {
-          matrix[6][i] = val
-          reserved[6][i] = true
-        }
-        if (!reserved[i][6]) {
-          matrix[i][6] = val
-          reserved[i][6] = true
-        }
-      }
-
-      if (size - 8 >= 0) {
-        matrix[size - 8][8] = true
-        reserved[size - 8][8] = true
-      }
-
-      for (let i = 0; i < 9; i++) {
-        if (i < size) {
-          reserved[8][i] = true
-          reserved[i][8] = true
-        }
-        if (size - 1 - i >= 0) {
-          reserved[8][size - 1 - i] = true
-          reserved[size - 1 - i][8] = true
-        }
-      }
-
-      const bits = [0, 1, 0, 0]
-      const lenVal = Math.min(bytes.length, 255)
-      for (let b = 7; b >= 0; b--) bits.push((lenVal >> b) & 1)
-      for (let i = 0; i < bytes.length; i++) {
-        for (let b = 7; b >= 0; b--) bits.push((bytes[i] >> b) & 1)
-      }
-      const maxBits = spec.dataBytes * 8
-      while (bits.length < maxBits && bits.length < bitLen + 4 + 8 + 4) bits.push(0)
-      while (bits.length % 8 !== 0 && bits.length < maxBits) bits.push(0)
-      let padToggle = true
-      while (bits.length < maxBits) {
-        const padByte = padToggle ? 0xec : 0x11
-        for (let b = 7; b >= 0 && bits.length < maxBits; b--) {
-          bits.push((padByte >> b) & 1)
-        }
-        padToggle = !padToggle
-      }
-
-      let bitIdx = 0
-      let dirUp = true
-      for (let col = size - 1; col > 0; col -= 2) {
-        if (col === 6) col = 5
-        for (let step = 0; step < size; step++) {
-          const row = dirUp ? size - 1 - step : step
-          for (let cOffset = 0; cOffset < 2; cOffset++) {
-            const c = col - cOffset
-            if (!reserved[row][c]) {
-              const bit = bitIdx < bits.length ? bits[bitIdx++] === 1 : (row + c) % 2 === 0
-              const masked = (row + c) % 2 === 0 ? !bit : bit
-              matrix[row][c] = masked
+          const placeFinder = (row, col) => {
+            for (let r = -1; r <= 7; r++) {
+              for (let c = -1; c <= 7; c++) {
+                const rr = row + r
+                const cc = col + c
+                if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue
+                const isBorder = r === -1 || r === 7 || c === -1 || c === 7
+                const isOuter = r === 0 || r === 6 || c === 0 || c === 6
+                const isCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4
+                matrix[rr][cc] = !isBorder && (isOuter || isCenter)
+                reserved[rr][cc] = true
+              }
             }
           }
-        }
-        dirUp = !dirUp
-      }
 
-      return matrix
+          placeFinder(0, 0)
+          placeFinder(0, size - 7)
+          placeFinder(size - 7, 0)
+
+          for (let i = 8; i < size - 8; i++) {
+            const val = i % 2 === 0
+            if (!reserved[6][i]) {
+              matrix[6][i] = val
+              reserved[6][i] = true
+            }
+            if (!reserved[i][6]) {
+              matrix[i][6] = val
+              reserved[i][6] = true
+            }
+          }
+
+          if (size - 8 >= 0) {
+            matrix[size - 8][8] = true
+            reserved[size - 8][8] = true
+          }
+
+          for (let i = 0; i < 9; i++) {
+            if (i < size) {
+              reserved[8][i] = true
+              reserved[i][8] = true
+            }
+            if (size - 1 - i >= 0) {
+              reserved[8][size - 1 - i] = true
+              reserved[size - 1 - i][8] = true
+            }
+          }
+
+          const bits = [0, 1, 0, 0]
+          const lenVal = Math.min(bytes.length, 255)
+          for (let b = 7; b >= 0; b--) bits.push((lenVal >> b) & 1)
+          for (let i = 0; i < bytes.length; i++) {
+            for (let b = 7; b >= 0; b--) bits.push((bytes[i] >> b) & 1)
+          }
+          const maxBits = spec.dataBytes * 8
+          while (bits.length < maxBits && bits.length < bitLen + 4 + 8 + 4) bits.push(0)
+          while (bits.length % 8 !== 0 && bits.length < maxBits) bits.push(0)
+          let padToggle = true
+          while (bits.length < maxBits) {
+            const padByte = padToggle ? 0xec : 0x11
+            for (let b = 7; b >= 0 && bits.length < maxBits; b--) {
+              bits.push((padByte >> b) & 1)
+            }
+            padToggle = !padToggle
+          }
+
+          let bitIdx = 0
+          let dirUp = true
+          for (let col = size - 1; col > 0; col -= 2) {
+            if (col === 6) col = 5
+            for (let step = 0; step < size; step++) {
+              const row = dirUp ? size - 1 - step : step
+              for (let cOffset = 0; cOffset < 2; cOffset++) {
+                const c = col - cOffset
+                if (!reserved[row][c]) {
+                  const bit = bitIdx < bits.length ? bits[bitIdx++] === 1 : (row + c) % 2 === 0
+                  const masked = (row + c) % 2 === 0 ? !bit : bit
+                  matrix[row][c] = masked
+                }
+              }
+            }
+            dirUp = !dirUp
+          }
+
+          return matrix
 }
 
 const renderQrToCanvas = (canvasEl, text) => {
-      if (!canvasEl) return
-      const ctx = canvasEl.getContext('2d')
-      if (!ctx) return
-      const matrix = buildQrMatrix(text)
-      const count = matrix.length
-      const scale = 6
-      const quietZone = 4
-      const totalPx = (count + quietZone * 2) * scale
+          if (!canvasEl) return
+          const ctx = canvasEl.getContext('2d')
+          if (!ctx) return
+          const matrix = buildQrMatrix(text)
+          const count = matrix.length
+          const scale = 6
+          const quietZone = 4
+          const totalPx = (count + quietZone * 2) * scale
 
-      canvasEl.width = totalPx
-      canvasEl.height = totalPx
+          canvasEl.width = totalPx
+          canvasEl.height = totalPx
 
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, totalPx, totalPx)
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(0, 0, totalPx, totalPx)
 
-      ctx.fillStyle = '#0f172a'
-      for (let r = 0; r < count; r++) {
-        for (let c = 0; c < count; c++) {
-          if (matrix[r][c]) {
-            ctx.fillRect(
-              (c + quietZone) * scale,
-              (r + quietZone) * scale,
-              scale,
-              scale
-            )
+          ctx.fillStyle = '#0f172a'
+          for (let r = 0; r < count; r++) {
+            for (let c = 0; c < count; c++) {
+              if (matrix[r][c]) {
+                ctx.fillRect(
+                  (c + quietZone) * scale,
+                  (r + quietZone) * scale,
+                  scale,
+                  scale
+                )
+              }
+            }
           }
-        }
-      }
 }
 
 const refreshQrCodes = async () => {
-      if (!isQrSectionExpanded.value) return
-      await nextTick()
-      renderQrToCanvas(boardQrCanvas.value, boardUrl.value)
-      renderQrToCanvas(adminQrCanvas.value, adminUrl.value)
+          if (!isQrSectionExpanded.value) return
+          await nextTick()
+          renderQrToCanvas(boardQrCanvas.value, boardUrl.value)
+          renderQrToCanvas(adminQrCanvas.value, adminUrl.value)
 }
 
 watch([boardUrl, adminUrl, isQrSectionExpanded], () => {
-      refreshQrCodes()
+          refreshQrCodes()
 }, { immediate: true })
 
 const copyLink = async (targetKey, urlText) => {
-      try {
-        await navigator.clipboard.writeText(urlText)
-        copiedTarget.value = targetKey
-        setTimeout(() => {
-          if (copiedTarget.value === targetKey) copiedTarget.value = ''
-        }, 2000)
-      } catch {
-        prompt('請手動複製以下連結：', urlText)
-      }
+          try {
+            await navigator.clipboard.writeText(urlText)
+            copiedTarget.value = targetKey
+            setTimeout(() => {
+              if (copiedTarget.value === targetKey) copiedTarget.value = ''
+            }, 2000)
+          } catch {
+            prompt('請手動複製以下連結：', urlText)
+          }
 }
 
 const availableAdmins = ref([
-      '裁判 A (王小明)',
-      '裁判 B (李大華)',
-      '裁判 C (張志豪)',
-      '裁判 D (陳美玲)'
+          '裁判 A (王小明)',
+          '裁判 B (李大華)',
+          '裁判 C (張志豪)',
+          '裁判 D (陳美玲)'
 ])
 const newAdminName = ref('')
 
@@ -282,209 +283,209 @@ const draftQueueTeamA = ref(null)
 const draftQueueTeamB = ref(null)
 
 const restorePlayoffMatchesFromConfigs = (cfgMap) => {
-      const restoredPlayoffs = { ...playoffMatchesByCategory.value }
-      for (const [cat, cfg] of Object.entries(cfgMap || {})) {
-        if (Array.isArray(cfg?.playoffMatches) && cfg.playoffMatches.length > 0) {
-          restoredPlayoffs[cat] = cfg.playoffMatches.map((m, idx) => ({
-            playoffMatchId: m.drawMatchId || `${cat}_ko_db_${idx}`,
-            eventCategory: m.eventCategory || cat,
-            poolId: m.poolId || 'playoff',
-            poolName: m.poolName || '複賽',
-            stageType: 'playoff',
-            stageCode: 'PLAYOFF',
-            playoffRoundNumber: Number(m.playoffRoundNumber || m.roundCode || 1) || 1,
-            roundCode: Number(m.roundCode || m.playoffRoundNumber || 1) || 1,
-            bracketCode: m.bracketCode || m.poolId || 'PLAYOFF',
-            round: m.round || '複賽',
-            teamA: m.teamA,
-            teamB: m.teamB,
-            teamAEntryId: m.teamAEntryId ?? null,
-            teamBEntryId: m.teamBEntryId ?? null
-          }))
-        }
-      }
-      playoffMatchesByCategory.value = restoredPlayoffs
+          const restoredPlayoffs = { ...playoffMatchesByCategory.value }
+          for (const [cat, cfg] of Object.entries(cfgMap || {})) {
+            if (Array.isArray(cfg?.playoffMatches) && cfg.playoffMatches.length > 0) {
+              restoredPlayoffs[cat] = cfg.playoffMatches.map((m, idx) => ({
+                playoffMatchId: m.drawMatchId || `${cat}_ko_db_${idx}`,
+                eventCategory: m.eventCategory || cat,
+                poolId: m.poolId || 'playoff',
+                poolName: m.poolName || '複賽',
+                stageType: 'playoff',
+                stageCode: 'PLAYOFF',
+                playoffRoundNumber: Number(m.playoffRoundNumber || m.roundCode || 1) || 1,
+                roundCode: Number(m.roundCode || m.playoffRoundNumber || 1) || 1,
+                bracketCode: m.bracketCode || m.poolId || 'PLAYOFF',
+                round: m.round || '複賽',
+                teamA: m.teamA,
+                teamB: m.teamB,
+                teamAEntryId: m.teamAEntryId ?? null,
+                teamBEntryId: m.teamBEntryId ?? null
+              }))
+            }
+          }
+          playoffMatchesByCategory.value = restoredPlayoffs
 }
 
 const loadDrawConfigsFromLocal = () => {
-      try {
-        const raw = localStorage.getItem(STORAGE_DRAW_KEY)
-        if (raw) {
-          const parsed = JSON.parse(raw)
-          if (parsed && typeof parsed === 'object') {
-            drawConfigsByCategory.value = parsed
-            restorePlayoffMatchesFromConfigs(parsed)
+          try {
+            const raw = localStorage.getItem(STORAGE_DRAW_KEY)
+            if (raw) {
+              const parsed = JSON.parse(raw)
+              if (parsed && typeof parsed === 'object') {
+                drawConfigsByCategory.value = parsed
+                restorePlayoffMatchesFromConfigs(parsed)
+              }
+            }
+          } catch (e) {
+            console.warn('讀取本機抽籤設定失敗:', e)
           }
-        }
-      } catch (e) {
-        console.warn('讀取本機抽籤設定失敗:', e)
-      }
 }
 
 const loadDrawConfigs = async () => {
-      loadDrawConfigsFromLocal()
-      try {
-        const res = await fetch(`${apiBaseUrl}/api/matches/draw-configs`)
-        if (res.ok) {
-          const dbMap = await res.json()
-          if (dbMap && typeof dbMap === 'object' && Object.keys(dbMap).length > 0) {
-            const merged = { ...drawConfigsByCategory.value }
-            for (const [cat, remoteCfg] of Object.entries(dbMap)) {
-              const localCfg = merged[cat] || {}
-              merged[cat] = {
-                ...localCfg,
-                ...remoteCfg,
-                playoffConfig: remoteCfg?.playoffConfig || localCfg?.playoffConfig || null,
-                playoffMatches:
-                  Array.isArray(remoteCfg?.playoffMatches) && remoteCfg.playoffMatches.length > 0
-                    ? remoteCfg.playoffMatches
-                    : localCfg?.playoffMatches || []
+          loadDrawConfigsFromLocal()
+          try {
+            const res = await fetch(`${apiBaseUrl}/api/matches/draw-configs`)
+            if (res.ok) {
+              const dbMap = await res.json()
+              if (dbMap && typeof dbMap === 'object' && Object.keys(dbMap).length > 0) {
+                const merged = { ...drawConfigsByCategory.value }
+                for (const [cat, remoteCfg] of Object.entries(dbMap)) {
+                  const localCfg = merged[cat] || {}
+                  merged[cat] = {
+                    ...localCfg,
+                    ...remoteCfg,
+                    playoffConfig: remoteCfg?.playoffConfig || localCfg?.playoffConfig || null,
+                    playoffMatches:
+                      Array.isArray(remoteCfg?.playoffMatches) && remoteCfg.playoffMatches.length > 0
+                        ? remoteCfg.playoffMatches
+                        : localCfg?.playoffMatches || []
+                  }
+                }
+                drawConfigsByCategory.value = merged
+                restorePlayoffMatchesFromConfigs(drawConfigsByCategory.value)
+                localStorage.setItem(STORAGE_DRAW_KEY, JSON.stringify(drawConfigsByCategory.value))
+                if (hasCategoryDraw(selectedEventTab.value) && stageTab.value === 'entries') {
+                  stageTab.value = 'prelim'
+                }
               }
             }
-            drawConfigsByCategory.value = merged
-            restorePlayoffMatchesFromConfigs(drawConfigsByCategory.value)
-            localStorage.setItem(STORAGE_DRAW_KEY, JSON.stringify(drawConfigsByCategory.value))
-            if (hasCategoryDraw(selectedEventTab.value) && stageTab.value === 'entries') {
-              stageTab.value = 'prelim'
-            }
+          } catch (e) {
+            console.warn('從後端讀取抽籤設定失敗，使用本機快取:', e)
           }
-        }
-      } catch (e) {
-        console.warn('從後端讀取抽籤設定失敗，使用本機快取:', e)
-      }
 }
 
 const eventTabs = computed(() => {
-      const fromDb = registeredEntries.value
-        .map((e) => (e.eventCategory || '').trim())
-        .filter(Boolean)
-      const fromDraw = Object.keys(drawConfigsByCategory.value || {})
-      return Array.from(new Set([...DEFAULT_EVENT_TABS, ...fromDb, ...fromDraw]))
+          const fromDb = registeredEntries.value
+            .map((e) => (e.eventCategory || '').trim())
+            .filter(Boolean)
+          const fromDraw = Object.keys(drawConfigsByCategory.value || {})
+          return Array.from(new Set([...DEFAULT_EVENT_TABS, ...fromDb, ...fromDraw]))
 })
 
 const currentCategoryDraw = computed(() => {
-      return drawConfigsByCategory.value[selectedEventTab.value] || null
+          return drawConfigsByCategory.value[selectedEventTab.value] || null
 })
 
 // 後端/抽籤設定決定的複賽規則（各組晉級數、抽籤或依名次排列、種子支線）
 const activePlayoffRule = computed(() => {
-      const cfg = currentCategoryDraw.value || {}
-      const pCfg = cfg.playoffConfig || {}
-      const pools = Array.isArray(cfg.pools) ? cfg.pools : []
-      const rawAdvanceMap = pCfg.poolAdvanceMap || {}
+          const cfg = currentCategoryDraw.value || {}
+          const pCfg = cfg.playoffConfig || {}
+          const pools = Array.isArray(cfg.pools) ? cfg.pools : []
+          const rawAdvanceMap = pCfg.poolAdvanceMap || {}
 
-      const poolAdvanceMap = {}
-      pools.forEach((p, idx) => {
-        const pid = p.poolId || `pool_${idx + 1}`
-        const defaultAdv = pools.length === 1 ? 2 : 1
-        poolAdvanceMap[pid] = Math.max(0, Number(rawAdvanceMap[pid] ?? defaultAdv) || 0)
-      })
+          const poolAdvanceMap = {}
+          pools.forEach((p, idx) => {
+            const pid = p.poolId || `pool_${idx + 1}`
+            const defaultAdv = pools.length === 1 ? 2 : 1
+            poolAdvanceMap[pid] = Math.max(0, Number(rawAdvanceMap[pid] ?? defaultAdv) || 0)
+          })
 
-      const totalConfiguredQuota = Object.values(poolAdvanceMap).reduce(
-        (sum, n) => sum + (Number(n) || 0),
-        0
-      )
-      const placementMode = pCfg.placementMode || 'random_draw'
-      const branchCount = Math.max(1, Number(pCfg.branchCount) || pools.length || 1)
-      const seedCount = Math.max(0, Number(pCfg.seedCount) || 0)
-      const seedBranchAssignments = Array.isArray(pCfg.seedBranchAssignments)
-        ? pCfg.seedBranchAssignments
-        : []
+          const totalConfiguredQuota = Object.values(poolAdvanceMap).reduce(
+            (sum, n) => sum + (Number(n) || 0),
+            0
+          )
+          const placementMode = pCfg.placementMode || 'random_draw'
+          const branchCount = Math.max(1, Number(pCfg.branchCount) || pools.length || 1)
+          const seedCount = Math.max(0, Number(pCfg.seedCount) || 0)
+          const seedBranchAssignments = Array.isArray(pCfg.seedBranchAssignments)
+            ? pCfg.seedBranchAssignments
+            : []
 
-      return {
-        poolAdvanceMap,
-        totalConfiguredQuota,
-        placementMode,
-        placementModeLabel: placementMode === 'by_rank' ? '依名次/支線排定' : '隨機抽籤配對',
-        branchCount,
-        seedCount,
-        seedBranchAssignments
-      }
+          return {
+            poolAdvanceMap,
+            totalConfiguredQuota,
+            placementMode,
+            placementModeLabel: placementMode === 'by_rank' ? '依名次/支線排定' : '隨機抽籤配對',
+            branchCount,
+            seedCount,
+            seedBranchAssignments
+          }
 })
 
 const getCategoryEntryCount = (tab) => {
-      return registeredEntries.value.filter((e) => e.eventCategory === tab).length
+          return registeredEntries.value.filter((e) => e.eventCategory === tab).length
 }
 
 const hasCategoryDraw = (tab) => {
-      const cfg = drawConfigsByCategory.value[tab]
-      return Boolean(cfg && Array.isArray(cfg.matches) && cfg.matches.length > 0)
+          const cfg = drawConfigsByCategory.value[tab]
+          return Boolean(cfg && Array.isArray(cfg.matches) && cfg.matches.length > 0)
 }
 
 const handleSelectEventTab = (tab) => {
-      selectedEventTab.value = tab
-      selectedPoolFilter.value = 'ALL'
-      selectedPlayoffTeams.value = []
-      stageTab.value = hasCategoryDraw(tab) ? 'prelim' : 'entries'
+          selectedEventTab.value = tab
+          selectedPoolFilter.value = 'ALL'
+          selectedPlayoffTeams.value = []
+          stageTab.value = hasCategoryDraw(tab) ? 'prelim' : 'entries'
 }
 
 const togglePoolFilter = (poolId) => {
-      selectedPoolFilter.value = selectedPoolFilter.value === poolId ? 'ALL' : poolId
+          selectedPoolFilter.value = selectedPoolFilter.value === poolId ? 'ALL' : poolId
 }
 
 const filteredDrawnMatches = computed(() => {
-      const cfg = currentCategoryDraw.value
-      if (!cfg || !Array.isArray(cfg.matches)) return []
+          const cfg = currentCategoryDraw.value
+          if (!cfg || !Array.isArray(cfg.matches)) return []
 
-      return cfg.matches.filter((m) => {
-        const matchPool = selectedPoolFilter.value === 'ALL' || m.poolId === selectedPoolFilter.value
-        if (!matchPool) return false
+          return cfg.matches.filter((m) => {
+            const matchPool = selectedPoolFilter.value === 'ALL' || m.poolId === selectedPoolFilter.value
+            if (!matchPool) return false
 
-        const kw = entrySearchKeyword.value.trim().toLowerCase()
-        if (!kw) return true
+            const kw = entrySearchKeyword.value.trim().toLowerCase()
+            if (!kw) return true
 
-        return (
-          (m.teamA || '').toLowerCase().includes(kw) ||
-          (m.teamB || '').toLowerCase().includes(kw) ||
-          (m.poolName || '').toLowerCase().includes(kw)
-        )
-      })
+            return (
+              (m.teamA || '').toLowerCase().includes(kw) ||
+              (m.teamB || '').toLowerCase().includes(kw) ||
+              (m.poolName || '').toLowerCase().includes(kw)
+            )
+          })
 })
 
 const filteredRegisteredEntries = computed(() => {
-      return registeredEntries.value.filter((entry) => {
-        if (entry.eventCategory !== selectedEventTab.value) return false
+          return registeredEntries.value.filter((entry) => {
+            if (entry.eventCategory !== selectedEventTab.value) return false
 
-        const kw = entrySearchKeyword.value.trim().toLowerCase()
-        if (!kw) return true
+            const kw = entrySearchKeyword.value.trim().toLowerCase()
+            if (!kw) return true
 
-        return (
-          (entry.displayTeamName || '').toLowerCase().includes(kw) ||
-          (entry.playerName || '').toLowerCase().includes(kw) ||
-          (entry.matchedPartnerName || '').toLowerCase().includes(kw) ||
-          (entry.pairingCode || '').toLowerCase().includes(kw) ||
-          (entry.skillLevel || '').toLowerCase().includes(kw)
-        )
-      })
+            return (
+              (entry.displayTeamName || '').toLowerCase().includes(kw) ||
+              (entry.playerName || '').toLowerCase().includes(kw) ||
+              (entry.matchedPartnerName || '').toLowerCase().includes(kw) ||
+              (entry.pairingCode || '').toLowerCase().includes(kw) ||
+              (entry.skillLevel || '').toLowerCase().includes(kw)
+            )
+          })
 })
 
 const loadRegisteredEntriesFromDb = async () => {
-      isLoadingEntries.value = true
-      entriesLoadError.value = ''
-      try {
-        const res = await fetch(`${apiBaseUrl}/api/matches/registered-entries`)
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const data = await res.json()
-        registeredEntries.value = Array.isArray(data) ? data : []
+          isLoadingEntries.value = true
+          entriesLoadError.value = ''
+          try {
+            const res = await fetch(`${apiBaseUrl}/api/matches/registered-entries`)
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
+            const data = await res.json()
+            registeredEntries.value = Array.isArray(data) ? data : []
 
-        if (
-          !hasCategoryDraw(selectedEventTab.value) &&
-          getCategoryEntryCount(selectedEventTab.value) === 0
-        ) {
-          const drawnCat = eventTabs.value.find((t) => hasCategoryDraw(t))
-          const regCat = eventTabs.value.find((t) => getCategoryEntryCount(t) > 0)
-          const nextTab = drawnCat || regCat
-          if (nextTab) {
-            selectedEventTab.value = nextTab
+            if (
+              !hasCategoryDraw(selectedEventTab.value) &&
+              getCategoryEntryCount(selectedEventTab.value) === 0
+            ) {
+              const drawnCat = eventTabs.value.find((t) => hasCategoryDraw(t))
+              const regCat = eventTabs.value.find((t) => getCategoryEntryCount(t) > 0)
+              const nextTab = drawnCat || regCat
+              if (nextTab) {
+                selectedEventTab.value = nextTab
+              }
+            }
+            stageTab.value = hasCategoryDraw(selectedEventTab.value) ? 'prelim' : 'entries'
+          } catch (e) {
+            console.error('從後端撈取已報名組別失敗', e)
+            entriesLoadError.value = '無法載入報名資料，請確認後端 API 是否已啟動。'
+          } finally {
+            isLoadingEntries.value = false
           }
-        }
-        stageTab.value = hasCategoryDraw(selectedEventTab.value) ? 'prelim' : 'entries'
-      } catch (e) {
-        console.error('從後端撈取已報名組別失敗', e)
-        entriesLoadError.value = '無法載入報名資料，請確認後端 API 是否已啟動。'
-      } finally {
-        isLoadingEntries.value = false
-      }
 }
 
 const waitingMatches = ref(getDefaultWaitingMatches())
@@ -497,959 +498,638 @@ const searchQuery = ref('')
 const normalizeTeamToken = (name) => String(name || '').trim().toLowerCase()
 
 const resolveMatchStageCode = (item, fallbackStageCode = '') => {
-      const rawStage = String(item?.stageCode || item?.stageType || '')
-        .trim()
-        .toUpperCase()
-      if (rawStage === 'PLAYOFF') return 'PLAYOFF'
-      if (rawStage === 'PRELIM' || rawStage === 'GROUP') return 'PRELIM'
+          const rawStage = String(item?.stageCode || item?.stageType || '')
+            .trim()
+            .toUpperCase()
+          if (rawStage === 'PLAYOFF') return 'PLAYOFF'
+          if (rawStage === 'PRELIM' || rawStage === 'GROUP') return 'PRELIM'
 
-      const stageText = `${item?.round || ''} ${item?.poolName || ''}`
-      if (/複賽|決賽|準決賽|會師|晉級/.test(stageText)) return 'PLAYOFF'
-      if (/預賽|循環|小組/.test(stageText)) return 'PRELIM'
+          const stageText = `${item?.round || ''} ${item?.poolName || ''}`
+          if (/複賽|決賽|準決賽|會師|晉級/.test(stageText)) return 'PLAYOFF'
+          if (/預賽|循環|小組/.test(stageText)) return 'PRELIM'
 
-      const cleanFallback = String(fallbackStageCode || '').trim().toUpperCase()
-      if (cleanFallback === 'PLAYOFF' || cleanFallback === 'PRELIM') return cleanFallback
-      return 'PRELIM'
+          const cleanFallback = String(fallbackStageCode || '').trim().toUpperCase()
+          if (cleanFallback === 'PLAYOFF' || cleanFallback === 'PRELIM') return cleanFallback
+          return 'PRELIM'
 }
 
 const buildStagePairToken = (category, stageCode, teamA, teamB) => {
-      const a = normalizeTeamToken(teamA)
-      const b = normalizeTeamToken(teamB)
-      if (!a || !b) return ''
+          const a = normalizeTeamToken(teamA)
+          const b = normalizeTeamToken(teamB)
+          if (!a || !b) return ''
 
-      const cat = normalizeTeamToken(category) || '*'
-      const stage = stageCode || 'PRELIM'
-      const sortedPair = [a, b].sort().join('__vs__')
-      return `${cat}::${stage}::${sortedPair}`
+          const cat = normalizeTeamToken(category) || '*'
+          const stage = stageCode || 'PRELIM'
+          const sortedPair = [a, b].sort().join('__vs__')
+          return `${cat}::${stage}::${sortedPair}`
 }
 
 const isMatchAlreadyFinished = (drawnMatch, fallbackStageCode = '') => {
-      const cat = drawnMatch?.eventCategory || selectedEventTab.value || ''
-      const stageCode = resolveMatchStageCode(drawnMatch, fallbackStageCode)
-      const targetKey = buildStagePairToken(cat, stageCode, drawnMatch?.teamA, drawnMatch?.teamB)
-      if (!targetKey) return false
+          const cat = drawnMatch?.eventCategory || selectedEventTab.value || ''
+          const stageCode = resolveMatchStageCode(drawnMatch, fallbackStageCode)
+          const targetKey = buildStagePairToken(cat, stageCode, drawnMatch?.teamA, drawnMatch?.teamB)
+          if (!targetKey) return false
 
-      return (matchHistory.value || []).some((rec) => {
-        const recCat = rec?.eventCategory || cat
-        const recStage = resolveMatchStageCode(rec)
-        const recKey = buildStagePairToken(recCat, recStage, rec?.teamA, rec?.teamB)
-        return recKey === targetKey
-      })
+          return (matchHistory.value || []).some((rec) => {
+            const recCat = rec?.eventCategory || cat
+            const recStage = resolveMatchStageCode(rec)
+            const recKey = buildStagePairToken(recCat, recStage, rec?.teamA, rec?.teamB)
+            return recKey === targetKey
+          })
 }
 
 const isDrawnMatchFinished = (drawnMatch, fallbackStageCode = '') => {
-      return isMatchAlreadyFinished(drawnMatch, fallbackStageCode)
+          return isMatchAlreadyFinished(drawnMatch, fallbackStageCode)
 }
 
 const poolStandingsByCategory = computed(() => {
-      const cfg = currentCategoryDraw.value
-      const cat = selectedEventTab.value
-      const pools = Array.isArray(cfg?.pools) ? cfg.pools : []
-      const advanceMap = activePlayoffRule.value.poolAdvanceMap || {}
+          const cfg = currentCategoryDraw.value
+          const cat = selectedEventTab.value
+          const pools = Array.isArray(cfg?.pools) ? cfg.pools : []
+          const advanceMap = activePlayoffRule.value.poolAdvanceMap || {}
 
-      const teamToPool = new Map()
-      for (const p of pools) {
-        for (const t of p.teams || []) {
-          const name = (t.displayTeamName || t.name || '').trim()
-          if (name) {
-            teamToPool.set(name, { poolId: p.poolId, poolName: p.poolName })
+          const teamToPool = new Map()
+          for (const p of pools) {
+            for (const t of p.teams || []) {
+              const name = (t.displayTeamName || t.name || '').trim()
+              if (name) {
+                teamToPool.set(name, { poolId: p.poolId, poolName: p.poolName })
+              }
+            }
           }
-        }
-      }
 
-      const statsMap = new Map()
-      const ensureTeam = (teamName, poolInfo) => {
-        const clean = (teamName || '').trim()
-        if (!clean) return null
-        if (!statsMap.has(clean)) {
-          const inferredPool =
-            poolInfo || teamToPool.get(clean) || { poolId: 'pool_other', poolName: '其他 / 未分組' }
-          statsMap.set(clean, {
-            teamName: clean,
-            poolId: inferredPool.poolId,
-            poolName: inferredPool.poolName,
-            wins: 0,
-            losses: 0,
-            played: 0,
-            setDiff: 0,
-            pointDiff: 0
-          })
-        }
-        return statsMap.get(clean)
-      }
+          const statsMap = new Map()
+          const ensureTeam = (teamName, poolInfo) => {
+            const clean = (teamName || '').trim()
+            if (!clean) return null
+            if (!statsMap.has(clean)) {
+              const inferredPool =
+                poolInfo || teamToPool.get(clean) || { poolId: 'pool_other', poolName: '其他 / 未分組' }
+              statsMap.set(clean, {
+                teamName: clean,
+                poolId: inferredPool.poolId,
+                poolName: inferredPool.poolName,
+                wins: 0,
+                losses: 0,
+                played: 0,
+                setDiff: 0,
+                pointDiff: 0
+              })
+            }
+            return statsMap.get(clean)
+          }
 
-      for (const p of pools) {
-        for (const t of p.teams || []) {
-          ensureTeam(t.displayTeamName || t.name, { poolId: p.poolId, poolName: p.poolName })
-        }
-      }
+          for (const p of pools) {
+            for (const t of p.teams || []) {
+              ensureTeam(t.displayTeamName || t.name, { poolId: p.poolId, poolName: p.poolName })
+            }
+          }
 
-      for (const rec of matchHistory.value) {
-        const recCat = (rec.eventCategory || '').trim()
-        const isKnockoutRecord =
-          resolveMatchStageCode(rec) === 'PLAYOFF' ||
-          (rec.round || '').includes('複賽') ||
-          (rec.round || '').includes('決賽') ||
-          (rec.round || '').includes('準決賽')
-        if (isKnockoutRecord) continue
-        if (recCat && recCat !== cat) continue
+          for (const rec of matchHistory.value) {
+            const recCat = (rec.eventCategory || '').trim()
+            const isKnockoutRecord =
+              resolveMatchStageCode(rec) === 'PLAYOFF' ||
+              (rec.round || '').includes('複賽') ||
+              (rec.round || '').includes('決賽') ||
+              (rec.round || '').includes('準決賽')
+            if (isKnockoutRecord) continue
+            if (recCat && recCat !== cat) continue
 
-        const aName = (rec.teamA || '').trim()
-        const bName = (rec.teamB || '').trim()
-        if (!aName || !bName) continue
+            const aName = (rec.teamA || '').trim()
+            const bName = (rec.teamB || '').trim()
+            if (!aName || !bName) continue
 
-        if (!recCat && !teamToPool.has(aName) && !teamToPool.has(bName)) continue
+            if (!recCat && !teamToPool.has(aName) && !teamToPool.has(bName)) continue
 
-        const statA = ensureTeam(aName)
-        const statB = ensureTeam(bName)
-        if (!statA || !statB) continue
+            const statA = ensureTeam(aName)
+            const statB = ensureTeam(bName)
+            if (!statA || !statB) continue
 
-        statA.played += 1
-        statB.played += 1
+            statA.played += 1
+            statB.played += 1
 
-        const setA = Number(rec.setA) || 0
-        const setB = Number(rec.setB) || 0
-        const scoreA = Number(rec.scoreA) || 0
-        const scoreB = Number(rec.scoreB) || 0
+            const setA = Number(rec.setA) || 0
+            const setB = Number(rec.setB) || 0
+            const scoreA = Number(rec.scoreA) || 0
+            const scoreB = Number(rec.scoreB) || 0
 
-        statA.setDiff += setA - setB
-        statB.setDiff += setB - setA
-        statA.pointDiff += scoreA - scoreB
-        statB.pointDiff += scoreB - scoreA
+            statA.setDiff += setA - setB
+            statB.setDiff += setB - setA
+            statA.pointDiff += scoreA - scoreB
+            statB.pointDiff += scoreB - scoreA
 
-        const winner = (rec.winner || '').trim()
-        if (
-          winner === aName ||
-          (winner === '平手' && (setA > setB || (setA === setB && scoreA > scoreB)))
-        ) {
-          statA.wins += 1
-          statB.losses += 1
-        } else if (
-          winner === bName ||
-          (winner === '平手' && (setB > setA || (setA === setB && scoreB > scoreA)))
-        ) {
-          statB.wins += 1
-          statA.losses += 1
-        }
-      }
+            const winner = (rec.winner || '').trim()
+            if (
+              winner === aName ||
+              (winner === '平手' && (setA > setB || (setA === setB && scoreA > scoreB)))
+            ) {
+              statA.wins += 1
+              statB.losses += 1
+            } else if (
+              winner === bName ||
+              (winner === '平手' && (setB > setA || (setA === setB && scoreB > scoreA)))
+            ) {
+              statB.wins += 1
+              statA.losses += 1
+            }
+          }
 
-      const grouped = new Map()
-      for (const p of pools) {
-        grouped.set(p.poolId, {
-          poolId: p.poolId,
-          poolName: p.poolName,
-          advanceQuota: Math.max(0, Number(advanceMap[p.poolId] ?? (pools.length === 1 ? 2 : 1)) || 0),
-          rows: []
-        })
-      }
+          const grouped = new Map()
+          for (const p of pools) {
+            grouped.set(p.poolId, {
+              poolId: p.poolId,
+              poolName: p.poolName,
+              advanceQuota: Math.max(0, Number(advanceMap[p.poolId] ?? (pools.length === 1 ? 2 : 1)) || 0),
+              rows: []
+            })
+          }
 
-      for (const row of statsMap.values()) {
-        if (!grouped.has(row.poolId)) {
-          grouped.set(row.poolId, {
-            poolId: row.poolId,
-            poolName: row.poolName,
-            advanceQuota: Math.max(0, Number(advanceMap[row.poolId] ?? 1) || 0),
-            rows: []
-          })
-        }
-        grouped.get(row.poolId).rows.push(row)
-      }
+          for (const row of statsMap.values()) {
+            if (!grouped.has(row.poolId)) {
+              grouped.set(row.poolId, {
+                poolId: row.poolId,
+                poolName: row.poolName,
+                advanceQuota: Math.max(0, Number(advanceMap[row.poolId] ?? 1) || 0),
+                rows: []
+              })
+            }
+            grouped.get(row.poolId).rows.push(row)
+          }
 
-      const result = []
-      for (const group of grouped.values()) {
-        group.rows.sort((a, b) => {
-          if (b.wins !== a.wins) return b.wins - a.wins
-          if (b.setDiff !== a.setDiff) return b.setDiff - a.setDiff
-          if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff
-          return a.teamName.localeCompare(b.teamName, 'zh-Hant')
-        })
-        group.rows.forEach((r, idx) => {
-          r.rank = idx + 1
-          r.isConfiguredAdvancer = idx < group.advanceQuota
-        })
-        result.push(group)
-      }
+          const result = []
+          for (const group of grouped.values()) {
+            group.rows.sort((a, b) => {
+              if (b.wins !== a.wins) return b.wins - a.wins
+              if (b.setDiff !== a.setDiff) return b.setDiff - a.setDiff
+              if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff
+              return a.teamName.localeCompare(b.teamName, 'zh-Hant')
+            })
+            group.rows.forEach((r, idx) => {
+              r.rank = idx + 1
+              r.isConfiguredAdvancer = idx < group.advanceQuota
+            })
+            result.push(group)
+          }
 
-      return result
+          return result
 })
 
 const currentPlayoffMatches = computed(() => {
-      return playoffMatchesByCategory.value[selectedEventTab.value] || []
+          return playoffMatchesByCategory.value[selectedEventTab.value] || []
 })
 
 // 依後端抽籤設定決定「抽」或「排」來排列已勾選的晉級隊伍
 const arrangeSelectedTeamsBySettings = (checkedTeamNames, standingsGroups, rule) => {
-      const uniqueChecked = Array.from(
-        new Set((checkedTeamNames || []).map((n) => String(n || '').trim()).filter(Boolean))
-      )
+          const uniqueChecked = Array.from(
+            new Set((checkedTeamNames || []).map((n) => String(n || '').trim()).filter(Boolean))
+          )
 
-      const rankLookup = new Map()
-      standingsGroups.forEach((grp, gIdx) => {
-        ;(grp.rows || []).forEach((row) => {
-          rankLookup.set(row.teamName, {
-            poolIndex: gIdx,
-            rank: row.rank || 999
+          const rankLookup = new Map()
+          standingsGroups.forEach((grp, gIdx) => {
+            ;(grp.rows || []).forEach((row) => {
+              rankLookup.set(row.teamName, {
+                poolIndex: gIdx,
+                rank: row.rank || 999
+              })
+            })
           })
-        })
-      })
 
-      if (rule.placementMode === 'by_rank') {
-        return [...uniqueChecked].sort((a, b) => {
-          const infoA = rankLookup.get(a) || { poolIndex: 99, rank: 999 }
-          const infoB = rankLookup.get(b) || { poolIndex: 99, rank: 999 }
-          if (infoA.rank !== infoB.rank) return infoA.rank - infoB.rank
-          if (infoA.poolIndex !== infoB.poolIndex) return infoA.poolIndex - infoB.poolIndex
-          return a.localeCompare(b, 'zh-Hant')
-        })
-      }
+          if (rule.placementMode === 'by_rank') {
+            return [...uniqueChecked].sort((a, b) => {
+              const infoA = rankLookup.get(a) || { poolIndex: 99, rank: 999 }
+              const infoB = rankLookup.get(b) || { poolIndex: 99, rank: 999 }
+              if (infoA.rank !== infoB.rank) return infoA.rank - infoB.rank
+              if (infoA.poolIndex !== infoB.poolIndex) return infoA.poolIndex - infoB.poolIndex
+              return a.localeCompare(b, 'zh-Hant')
+            })
+          }
 
-      const shuffled = [...uniqueChecked]
-      for (let i = shuffled.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1))
-        ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
-      }
-      return shuffled
+          const shuffled = [...uniqueChecked]
+          for (let i = shuffled.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1))
+            ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+          }
+          return shuffled
 }
 
 // 同步更新已儲存的時間表快照（Neon + 本機快取），讓複賽對決人名與時段跟著更新
 const syncUpdatedTimetableAfterPlayoffChange = async (categoryName, updatedDrawMap) => {
-      const parseClock = (hhmm) => {
-        const [h, m] = String(hhmm || '09:00').split(':').map(Number)
-        return (Number.isNaN(h) ? 9 : h) * 60 + (Number.isNaN(m) ? 0 : m)
-      }
-      const formatClock = (mins) => {
-        const norm = (((mins % (24 * 60)) + 24 * 60) % (24 * 60))
-        return `${String(Math.floor(norm / 60)).padStart(2, '0')}:${String(norm % 60).padStart(2, '0')}`
-      }
-
-      const buildRowsFromDrawMap = (catFilter, cCount, startClock, durMin, bufMin, restGap) => {
-        const cols = Math.max(1, Math.min(8, Number(cCount) || 4))
-        const cats =
-          catFilter === 'ALL'
-            ? Object.keys(updatedDrawMap || {}).filter((k) => {
-                const c = updatedDrawMap[k]
-                return (
-                  (Array.isArray(c?.matches) && c.matches.length > 0) ||
-                  (Array.isArray(c?.playoffMatches) && c.playoffMatches.length > 0)
-                )
-              })
-            : [catFilter].filter((k) => {
-                const c = updatedDrawMap?.[k]
-                return (
-                  (Array.isArray(c?.matches) && c.matches.length > 0) ||
-                  (Array.isArray(c?.playoffMatches) && c.playoffMatches.length > 0)
-                )
-              })
-
-        const queues = cats.map((cat) => {
-          const cfg = updatedDrawMap[cat] || {}
-          const prelim = (Array.isArray(cfg.matches) ? cfg.matches : []).map((m, idx) => ({
-            ...m,
-            eventCategory: m.eventCategory || cat,
-            stageCode: 'PRELIM',
-            roundCode: 0,
-            orderIndex: idx + 1
-          }))
-          const playoff = (Array.isArray(cfg.playoffMatches) ? cfg.playoffMatches : []).map(
-            (m, idx) => ({
-              ...m,
-              eventCategory: m.eventCategory || cat,
-              poolName: m.poolName || m.round || '複賽',
-              stageCode: 'PLAYOFF',
-              roundCode: Number(m.roundCode || m.playoffRoundNumber || 1) || 1,
-              orderIndex: prelim.length + idx + 1
-            })
-          )
-          return [...prelim, ...playoff]
-        })
-
-        const pending = []
-        let keepLoop = true
-        while (keepLoop) {
-          keepLoop = false
-          for (const q of queues) {
-            if (q.length > 0) {
-              keepLoop = true
-              pending.push(q.shift())
-            }
+          const parseClock = (hhmm) => {
+            const [h, m] = String(hhmm || '09:00').split(':').map(Number)
+            return (Number.isNaN(h) ? 9 : h) * 60 + (Number.isNaN(m) ? 0 : m)
           }
-        }
+          const formatClock = (mins) => {
+            const norm = (((mins % (24 * 60)) + 24 * 60) % (24 * 60))
+            return `${String(Math.floor(norm / 60)).padStart(2, '0')}:${String(norm % 60).padStart(2, '0')}`
+          }
 
-        const baseMins = parseClock(startClock)
-        const duration = Math.max(5, Number(durMin) || 25)
-        const step = duration + Math.max(0, Number(bufMin) || 0)
-        const rest = Math.max(0, Number(restGap) || 0)
+          const buildRowsFromDrawMap = (catFilter, cCount, startClock, durMin, bufMin, restGap) => {
+            const cols = Math.max(1, Math.min(8, Number(cCount) || 4))
+            const cats =
+              catFilter === 'ALL'
+                ? Object.keys(updatedDrawMap || {}).filter((k) => {
+                    const c = updatedDrawMap[k]
+                    return (
+                      (Array.isArray(c?.matches) && c.matches.length > 0) ||
+                      (Array.isArray(c?.playoffMatches) && c.playoffMatches.length > 0)
+                    )
+                  })
+                : [catFilter].filter((k) => {
+                    const c = updatedDrawMap?.[k]
+                    return (
+                      (Array.isArray(c?.matches) && c.matches.length > 0) ||
+                      (Array.isArray(c?.playoffMatches) && c.playoffMatches.length > 0)
+                    )
+                  })
 
-        const lastPlayedByTeam = new Map()
-        const lastPrelimSlotByCat = new Map()
-        const lastPlayoffRoundByCat = new Map()
-        const rows = []
-        let slotIdx = 0
-        const maxSlots = Math.max(pending.length * 4 + 20, 120)
-
-        while (pending.length > 0 && slotIdx < maxSlots) {
-          const busyTeams = new Set()
-          const prelimCatsInSlot = new Set()
-          const playoffCatsInSlot = new Set()
-          const cells = Array.from({ length: cols }, () => null)
-
-          const canPlace = (item) => {
-            if (item.stageCode !== 'PLAYOFF') return true
-            const cat = item.eventCategory
-            const rCode = item.roundCode || 1
-            if (pending.some((p) => p.eventCategory === cat && p.stageCode === 'PRELIM')) return false
-            if (prelimCatsInSlot.has(cat) || playoffCatsInSlot.has(cat)) return false
-            const lastPrelim = lastPrelimSlotByCat.get(cat)
-            if (lastPrelim !== undefined && slotIdx <= lastPrelim) return false
-            if (
-              pending.some(
-                (p) =>
-                  p.eventCategory === cat &&
-                  p.stageCode === 'PLAYOFF' &&
-                  (p.roundCode || 1) < rCode
+            const queues = cats.map((cat) => {
+              const cfg = updatedDrawMap[cat] || {}
+              const prelim = (Array.isArray(cfg.matches) ? cfg.matches : []).map((m, idx) => ({
+                ...m,
+                eventCategory: m.eventCategory || cat,
+                stageCode: 'PRELIM',
+                roundCode: 0,
+                orderIndex: idx + 1
+              }))
+              const playoff = (Array.isArray(cfg.playoffMatches) ? cfg.playoffMatches : []).map(
+                (m, idx) => ({
+                  ...m,
+                  eventCategory: m.eventCategory || cat,
+                  poolName: m.poolName || m.round || '複賽',
+                  stageCode: 'PLAYOFF',
+                  roundCode: Number(m.roundCode || m.playoffRoundNumber || 1) || 1,
+                  orderIndex: prelim.length + idx + 1
+                })
               )
-            ) {
-              return false
-            }
-            for (const [k, prevSlot] of lastPlayoffRoundByCat.entries()) {
-              if (k.startsWith(`${cat}::r_`)) {
-                const prevR = Number(k.split('::r_')[1]) || 0
-                if (prevR < rCode && slotIdx <= prevSlot) return false
-              }
-            }
-            return true
-          }
-
-          for (let c = 0; c < cols; c++) {
-            let idx = pending.findIndex((it) => {
-              if (!canPlace(it)) return false
-              const tKeys = [it.teamA, it.teamB]
-                .map((n) => String(n || '').trim().toLowerCase())
-                .filter(Boolean)
-              if (tKeys.some((t) => busyTeams.has(t))) return false
-              return !tKeys.some((t) => {
-                const prev = lastPlayedByTeam.get(t)
-                return prev !== undefined && slotIdx - prev <= rest
-              })
+              return [...prelim, ...playoff]
             })
 
-            if (idx === -1) {
-              idx = pending.findIndex((it) => {
-                if (!canPlace(it)) return false
-                const tKeys = [it.teamA, it.teamB]
-                  .map((n) => String(n || '').trim().toLowerCase())
-                  .filter(Boolean)
-                return !tKeys.some((t) => busyTeams.has(t))
-              })
-            }
-
-            if (idx !== -1) {
-              const [picked] = pending.splice(idx, 1)
-              const tKeys = [picked.teamA, picked.teamB]
-                .map((n) => String(n || '').trim().toLowerCase())
-                .filter(Boolean)
-              tKeys.forEach((t) => {
-                busyTeams.add(t)
-                lastPlayedByTeam.set(t, slotIdx)
-              })
-              if (picked.stageCode === 'PRELIM') {
-                prelimCatsInSlot.add(picked.eventCategory)
-                lastPrelimSlotByCat.set(picked.eventCategory, slotIdx)
-              } else {
-                playoffCatsInSlot.add(picked.eventCategory)
-                lastPlayoffRoundByCat.set(`${picked.eventCategory}::r_${picked.roundCode || 1}`, slotIdx)
+            const pending = []
+            let keepLoop = true
+            while (keepLoop) {
+              keepLoop = false
+              for (const q of queues) {
+                if (q.length > 0) {
+                  keepLoop = true
+                  pending.push(q.shift())
+                }
               }
-              cells[c] = picked
             }
+
+            const baseMins = parseClock(startClock)
+            const duration = Math.max(5, Number(durMin) || 25)
+            const step = duration + Math.max(0, Number(bufMin) || 0)
+            const rest = Math.max(0, Number(restGap) || 0)
+
+            const lastPlayedByTeam = new Map()
+            const lastPrelimSlotByCat = new Map()
+            const lastPlayoffRoundByCat = new Map()
+            const rows = []
+            let slotIdx = 0
+            const maxSlots = Math.max(pending.length * 4 + 20, 120)
+
+            while (pending.length > 0 && slotIdx < maxSlots) {
+              const busyTeams = new Set()
+              const prelimCatsInSlot = new Set()
+              const playoffCatsInSlot = new Set()
+              const cells = Array.from({ length: cols }, () => null)
+
+              const canPlace = (item) => {
+                if (item.stageCode !== 'PLAYOFF') return true
+                const cat = item.eventCategory
+                const rCode = item.roundCode || 1
+                if (pending.some((p) => p.eventCategory === cat && p.stageCode === 'PRELIM')) return false
+                if (prelimCatsInSlot.has(cat) || playoffCatsInSlot.has(cat)) return false
+                const lastPrelim = lastPrelimSlotByCat.get(cat)
+                if (lastPrelim !== undefined && slotIdx <= lastPrelim) return false
+                if (
+                  pending.some(
+                    (p) =>
+                      p.eventCategory === cat &&
+                      p.stageCode === 'PLAYOFF' &&
+                      (p.roundCode || 1) < rCode
+                  )
+                ) {
+                  return false
+                }
+                for (const [k, prevSlot] of lastPlayoffRoundByCat.entries()) {
+                  if (k.startsWith(`${cat}::r_`)) {
+                    const prevR = Number(k.split('::r_')[1]) || 0
+                    if (prevR < rCode && slotIdx <= prevSlot) return false
+                  }
+                }
+                return true
+              }
+
+              for (let c = 0; c < cols; c++) {
+                let idx = pending.findIndex((it) => {
+                  if (!canPlace(it)) return false
+                  const tKeys = [it.teamA, it.teamB]
+                    .map((n) => String(n || '').trim().toLowerCase())
+                    .filter(Boolean)
+                  if (tKeys.some((t) => busyTeams.has(t))) return false
+                  return !tKeys.some((t) => {
+                    const prev = lastPlayedByTeam.get(t)
+                    return prev !== undefined && slotIdx - prev <= rest
+                  })
+                })
+
+                if (idx === -1) {
+                  idx = pending.findIndex((it) => {
+                    if (!canPlace(it)) return false
+                    const tKeys = [it.teamA, it.teamB]
+                      .map((n) => String(n || '').trim().toLowerCase())
+                      .filter(Boolean)
+                    return !tKeys.some((t) => busyTeams.has(t))
+                  })
+                }
+
+                if (idx !== -1) {
+                  const [picked] = pending.splice(idx, 1)
+                  const tKeys = [picked.teamA, picked.teamB]
+                    .map((n) => String(n || '').trim().toLowerCase())
+                    .filter(Boolean)
+                  tKeys.forEach((t) => {
+                    busyTeams.add(t)
+                    lastPlayedByTeam.set(t, slotIdx)
+                  })
+                  if (picked.stageCode === 'PRELIM') {
+                    prelimCatsInSlot.add(picked.eventCategory)
+                    lastPrelimSlotByCat.set(picked.eventCategory, slotIdx)
+                  } else {
+                    playoffCatsInSlot.add(picked.eventCategory)
+                    lastPlayoffRoundByCat.set(`${picked.eventCategory}::r_${picked.roundCode || 1}`, slotIdx)
+                  }
+                  cells[c] = picked
+                }
+              }
+
+              const startM = baseMins + slotIdx * step
+              const endM = startM + duration
+              rows.push({
+                slotIndex: slotIdx + 1,
+                timeRange: `${formatClock(startM)} - ${formatClock(endM)}`,
+                hasPlayoffInRow: cells.some((x) => x && x.stageCode === 'PLAYOFF'),
+                cells
+              })
+              slotIdx++
+            }
+
+            return rows
           }
 
-          const startM = baseMins + slotIdx * step
-          const endM = startM + duration
-          rows.push({
-            slotIndex: slotIdx + 1,
-            timeRange: `${formatClock(startM)} - ${formatClock(endM)}`,
-            hasPlayoffInRow: cells.some((x) => x && x.stageCode === 'PLAYOFF'),
-            cells
-          })
-          slotIdx++
-        }
-
-        return rows
-      }
-
-      let localCache = {}
-      try {
-        localCache = JSON.parse(localStorage.getItem(STORAGE_TIMETABLE_KEY) || '{}') || {}
-      } catch {
-        localCache = {}
-      }
-
-      const keysToRefresh = Array.from(
-        new Set(['ALL', `cat_${categoryName}`, ...Object.keys(localCache || {})])
-      )
-
-      const nowLabel = new Date().toLocaleString('zh-TW', { hour12: false })
-
-      for (const key of keysToRefresh) {
-        let baseMeta = localCache[key] || null
-        if (!baseMeta) {
+          let localCache = {}
           try {
-            const getRes = await fetch(
-              `${apiBaseUrl}/api/matches/timetables?timetableKey=${encodeURIComponent(key)}`
-            )
-            if (getRes.ok) {
-              baseMeta = await getRes.json()
-            }
+            localCache = JSON.parse(localStorage.getItem(STORAGE_TIMETABLE_KEY) || '{}') || {}
           } catch {
-            // 忽略無紀錄的 key
+            localCache = {}
           }
-        }
-        if (!baseMeta) continue
 
-        const catFilter =
-          baseMeta.categoryFilter || (key === 'ALL' ? 'ALL' : key.replace(/^cat_/, ''))
-        const cCount = Number(baseMeta.courtCount) || courtCount.value || 4
-        const sClock = baseMeta.startTime || '09:00'
-        const dMin = Number(baseMeta.matchDurationMin) || 25
-        const bMin = Number(baseMeta.bufferMin) || 5
-        const rGap = Number(baseMeta.restSlotsRequired) || 1
+          const keysToRefresh = Array.from(
+            new Set(['ALL', `cat_${categoryName}`, ...Object.keys(localCache || {})])
+          )
 
-        const nextRows = buildRowsFromDrawMap(catFilter, cCount, sClock, dMin, bMin, rGap)
-        const totalCount = nextRows.reduce((acc, r) => acc + r.cells.filter(Boolean).length, 0)
-        const playoffCount = nextRows.reduce(
-          (acc, r) => acc + r.cells.filter((c) => c && c.stageCode === 'PLAYOFF').length,
-          0
-        )
+          const nowLabel = new Date().toLocaleString('zh-TW', { hour12: false })
 
-        const updatedPayload = {
-          ...baseMeta,
-          timetableKey: key,
-          categoryFilter: catFilter,
-          courtCount: cCount,
-          startTime: sClock,
-          matchDurationMin: dMin,
-          bufferMin: bMin,
-          restSlotsRequired: rGap,
-          rows: nextRows,
-          summary: {
-            ...(baseMeta.summary || {}),
-            totalScheduledCount: totalCount,
-            playoffScheduledCount: playoffCount,
-            totalSlots: nextRows.length
-          },
-          updatedAt: nowLabel
-        }
+          for (const key of keysToRefresh) {
+            let baseMeta = localCache[key] || null
+            if (!baseMeta) {
+              try {
+                const getRes = await fetch(
+                  `${apiBaseUrl}/api/matches/timetables?timetableKey=${encodeURIComponent(key)}`
+                )
+                if (getRes.ok) {
+                  baseMeta = await getRes.json()
+                }
+              } catch {
+                // 忽略無紀錄的 key
+              }
+            }
+            if (!baseMeta) continue
 
-        localCache[key] = updatedPayload
+            const catFilter =
+              baseMeta.categoryFilter || (key === 'ALL' ? 'ALL' : key.replace(/^cat_/, ''))
+            const cCount = Number(baseMeta.courtCount) || courtCount.value || 4
+            const sClock = baseMeta.startTime || '09:00'
+            const dMin = Number(baseMeta.matchDurationMin) || 25
+            const bMin = Number(baseMeta.bufferMin) || 5
+            const rGap = Number(baseMeta.restSlotsRequired) || 1
 
-        try {
-          await fetch(`${apiBaseUrl}/api/matches/timetables`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(updatedPayload)
-          })
-        } catch (err) {
-          console.warn(`同步更新時間表 (${key}) 至 Neon 失敗:`, err)
-        }
-      }
+            const nextRows = buildRowsFromDrawMap(catFilter, cCount, sClock, dMin, bMin, rGap)
+            const totalCount = nextRows.reduce((acc, r) => acc + r.cells.filter(Boolean).length, 0)
+            const playoffCount = nextRows.reduce(
+              (acc, r) => acc + r.cells.filter((c) => c && c.stageCode === 'PLAYOFF').length,
+              0
+            )
 
-      try {
-        localStorage.setItem(STORAGE_TIMETABLE_KEY, JSON.stringify(localCache))
-      } catch (err) {
-        console.warn('更新本機時間表快取失敗:', err)
-      }
+            const updatedPayload = {
+              ...baseMeta,
+              timetableKey: key,
+              categoryFilter: catFilter,
+              courtCount: cCount,
+              startTime: sClock,
+              matchDurationMin: dMin,
+              bufferMin: bMin,
+              restSlotsRequired: rGap,
+              rows: nextRows,
+              summary: {
+                ...(baseMeta.summary || {}),
+                totalScheduledCount: totalCount,
+                playoffScheduledCount: playoffCount,
+                totalSlots: nextRows.length
+              },
+              updatedAt: nowLabel
+            }
 
-      timetableSyncNonce.value += 1
+            localCache[key] = updatedPayload
+
+            try {
+              await fetch(`${apiBaseUrl}/api/matches/timetables`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(updatedPayload)
+              })
+            } catch (err) {
+              console.warn(`同步更新時間表 (${key}) 至 Neon 失敗:`, err)
+            }
+          }
+
+          try {
+            localStorage.setItem(STORAGE_TIMETABLE_KEY, JSON.stringify(localCache))
+          } catch (err) {
+            console.warn('更新本機時間表快取失敗:', err)
+          }
+
+          timetableSyncNonce.value += 1
 }
 
 // 依勾選隊伍與後端設定（抽籤或依名次排定）產生複賽對戰，存入 Neon 並更新時間表
 const generatePlayoffDraw = async () => {
-      if (isGeneratingPlayoff.value) return
-      const category = selectedEventTab.value
-      const rule = activePlayoffRule.value
-      const orderedTeams = arrangeSelectedTeamsBySettings(
-        selectedPlayoffTeams.value,
-        poolStandingsByCategory.value,
-        rule
-      )
+          if (isGeneratingPlayoff.value) return
+          const category = selectedEventTab.value
+          const rule = activePlayoffRule.value
+          const orderedTeams = arrangeSelectedTeamsBySettings(
+            selectedPlayoffTeams.value,
+            poolStandingsByCategory.value,
+            rule
+          )
 
-      if (orderedTeams.length < 2) {
-        alert('請先勾選至少 2 支晉級隊伍再產生複賽對戰！')
-        return
-      }
-
-      isGeneratingPlayoff.value = true
-      try {
-        const pairs = []
-        for (let i = 0; i + 1 < orderedTeams.length; i += 2) {
-          pairs.push({
-            playoffMatchId: `${category}_ko_${Date.now()}_${i}`,
-            eventCategory: category,
-            poolId: 'playoff',
-            poolName: '複賽',
-            stageType: 'playoff',
-            stageCode: 'PLAYOFF',
-            playoffRoundNumber: 1,
-            roundCode: 1,
-            bracketCode: 'PLAYOFF_R1',
-            round: '複賽',
-            teamA: orderedTeams[i],
-            teamB: orderedTeams[i + 1]
-          })
-        }
-
-        const nextPlayoffMap = {
-          ...playoffMatchesByCategory.value,
-          [category]: pairs
-        }
-        playoffMatchesByCategory.value = nextPlayoffMap
-
-        const playoffPayloadMatches = pairs.map((pm, idx) => ({
-          drawMatchId: pm.playoffMatchId,
-          poolId: 'playoff',
-          poolName: '複賽',
-          eventCategory: category,
-          stageType: 'playoff',
-          stageCode: 'PLAYOFF',
-          playoffRoundNumber: 1,
-          roundCode: 1,
-          bracketCode: 'PLAYOFF_R1',
-          round: '複賽',
-          teamA: pm.teamA,
-          teamB: pm.teamB,
-          sortOrder: idx + 1
-        }))
-
-        const existingCfg = drawConfigsByCategory.value[category] || {}
-        const updatedDrawMap = {
-          ...drawConfigsByCategory.value,
-          [category]: {
-            ...existingCfg,
-            eventCategory: category,
-            playoffMatches: playoffPayloadMatches,
-            updatedAt: new Date().toLocaleString('zh-TW', { hour12: false })
+          if (orderedTeams.length < 2) {
+            alert('請先勾選至少 2 支晉級隊伍再產生複賽對戰！')
+            return
           }
-        }
-        drawConfigsByCategory.value = updatedDrawMap
-        localStorage.setItem(STORAGE_DRAW_KEY, JSON.stringify(updatedDrawMap))
 
-        const res = await fetch(`${apiBaseUrl}/api/matches/draw-configs`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            eventCategory: category,
-            roundLabel: '複賽',
-            isPlayoff: true,
-            matches: playoffPayloadMatches
-          })
-        })
-        if (!res.ok) {
-          const errText = await res.text()
-          throw new Error(errText || `HTTP ${res.status}`)
-        }
+          isGeneratingPlayoff.value = true
+          try {
+            const pairs = []
+            for (let i = 0; i + 1 < orderedTeams.length; i += 2) {
+              pairs.push({
+                playoffMatchId: `${category}_ko_${Date.now()}_${i}`,
+                eventCategory: category,
+                poolId: 'playoff',
+                poolName: '複賽',
+                stageType: 'playoff',
+                stageCode: 'PLAYOFF',
+                playoffRoundNumber: 1,
+                roundCode: 1,
+                bracketCode: 'PLAYOFF_R1',
+                round: '複賽',
+                teamA: orderedTeams[i],
+                teamB: orderedTeams[i + 1]
+              })
+            }
 
-        await syncUpdatedTimetableAfterPlayoffChange(category, updatedDrawMap)
-        alert(
-          `✅ 已依後端設定（${rule.placementModeLabel}）產生「${category}」複賽對戰（${pairs.length} 場），並已存入 Neon 與更新時間表！`
-        )
-      } catch (e) {
-        console.error('儲存複賽對戰至 Neon 失敗:', e)
-        alert(`⚠️ 複賽對戰已在畫面產生，但寫入資料庫失敗：${e.message || '請檢查後端連線'}`)
-      } finally {
-        isGeneratingPlayoff.value = false
-      }
+            const nextPlayoffMap = {
+              ...playoffMatchesByCategory.value,
+              [category]: pairs
+            }
+            playoffMatchesByCategory.value = nextPlayoffMap
+
+            const playoffPayloadMatches = pairs.map((pm, idx) => ({
+              drawMatchId: pm.playoffMatchId,
+              poolId: 'playoff',
+              poolName: '複賽',
+              eventCategory: category,
+              stageType: 'playoff',
+              stageCode: 'PLAYOFF',
+              playoffRoundNumber: 1,
+              roundCode: 1,
+              bracketCode: 'PLAYOFF_R1',
+              round: '複賽',
+              teamA: pm.teamA,
+              teamB: pm.teamB,
+              sortOrder: idx + 1
+            }))
+
+            const existingCfg = drawConfigsByCategory.value[category] || {}
+            const updatedDrawMap = {
+              ...drawConfigsByCategory.value,
+              [category]: {
+                ...existingCfg,
+                eventCategory: category,
+                playoffMatches: playoffPayloadMatches,
+                updatedAt: new Date().toLocaleString('zh-TW', { hour12: false })
+              }
+            }
+            drawConfigsByCategory.value = updatedDrawMap
+            localStorage.setItem(STORAGE_DRAW_KEY, JSON.stringify(updatedDrawMap))
+
+            const res = await fetch(`${apiBaseUrl}/api/matches/draw-configs`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                eventCategory: category,
+                roundLabel: '複賽',
+                isPlayoff: true,
+                matches: playoffPayloadMatches
+              })
+            })
+            if (!res.ok) {
+              const errText = await res.text()
+              throw new Error(errText || `HTTP ${res.status}`)
+            }
+
+            await syncUpdatedTimetableAfterPlayoffChange(category, updatedDrawMap)
+            alert(
+              `✅ 已依後端設定（${rule.placementModeLabel}）產生「${category}」複賽對戰（${pairs.length} 場），並已存入 Neon 與更新時間表！`
+            )
+          } catch (e) {
+            console.error('儲存複賽對戰至 Neon 失敗:', e)
+            alert(`⚠️ 複賽對戰已在畫面產生，但寫入資料庫失敗：${e.message || '請檢查後端連線'}`)
+          } finally {
+            isGeneratingPlayoff.value = false
+          }
 }
 
 const formatMatchIdByNumber = (num) => {
-      return num < 10 ? `match_0${num}` : `match_${num}`
+          return num < 10 ? `match_0${num}` : `match_${num}`
 }
 
 const extractMatchNumber = (matchId) => {
-      if (!matchId) return 0
-      const m = String(matchId).match(/(\d+)$/)
-      return m ? Number(m[1]) : 0
+          if (!matchId) return 0
+          const m = String(matchId).match(/(\d+)$/)
+          return m ? Number(m[1]) : 0
 }
 
 const computeNextMatchId = () => {
-      let maxNum = dbMaxMatchNumber.value
+          let maxNum = dbMaxMatchNumber.value
 
-      for (const w of waitingMatches.value) {
-        maxNum = Math.max(maxNum, extractMatchNumber(w.id))
-      }
-      for (const c of courts.value) {
-        maxNum = Math.max(maxNum, extractMatchNumber(c.matchId))
-      }
-      for (const h of matchHistory.value) {
-        maxNum = Math.max(maxNum, extractMatchNumber(h.matchId))
-      }
+          for (const w of waitingMatches.value) {
+            maxNum = Math.max(maxNum, extractMatchNumber(w.id))
+          }
+          for (const c of courts.value) {
+            maxNum = Math.max(maxNum, extractMatchNumber(c.matchId))
+          }
+          for (const h of matchHistory.value) {
+            maxNum = Math.max(maxNum, extractMatchNumber(h.matchId))
+          }
 
-      return formatMatchIdByNumber(maxNum + 1)
+          return formatMatchIdByNumber(maxNum + 1)
 }
 
 const refreshNextMatchIdFromDb = async () => {
-      try {
-        const res = await fetch(`${apiBaseUrl}/api/matches/next-id`)
-        if (res.ok) {
-          const data = await res.json()
-          dbMaxMatchNumber.value = Number(data.maxNumber) || 0
-        }
-      } catch (e) {
-        console.warn('無法從後端取得 next-id，改以本地現有資料推算', e)
-      }
-      nextAutoMatchId.value = computeNextMatchId()
+          try {
+            const res = await fetch(`${apiBaseUrl}/api/matches/next-id`)
+            if (res.ok) {
+              const data = await res.json()
+              dbMaxMatchNumber.value = Number(data.maxNumber) || 0
+            }
+          } catch (e) {
+            console.warn('無法從後端取得 next-id，改以本地現有資料推算', e)
+          }
+          nextAutoMatchId.value = computeNextMatchId()
 }
 
 const dispatchDrawnMatchToCourt = async (drawnMatch, explicitCourtId = null, fallbackStageCode = '') => {
-      if (isMatchAlreadyFinished(drawnMatch, fallbackStageCode)) {
-        alert(
-          `⚠️ 此對戰（${drawnMatch.teamA} VS ${drawnMatch.teamB}）已存在於「已完賽歷史紀錄」，無法重複安排上場！`
-        )
-        return
-      }
-
-      const chosenCourtId = explicitCourtId || targetCourtIdForDispatch.value
-      const court = courts.value.find((c) => c.courtId === chosenCourtId) || courts.value[0]
-      if (!court) return
-
-      if (court.status === '已結束' && !court.isSaved) {
-        const proceed = confirm(
-          `⚠️ ${court.name} 的上一場比賽尚未儲存紀錄！確定要直接帶入新對戰覆蓋嗎？`
-        )
-        if (!proceed) return
-      }
-
-      const stageCode = resolveMatchStageCode(drawnMatch, fallbackStageCode)
-      court.matchId = computeNextMatchId()
-      court.eventCategory = drawnMatch.eventCategory || selectedEventTab.value
-      court.round =
-        drawnMatch.round ||
-        drawnMatch.poolName ||
-        (stageCode === 'PLAYOFF' || stageTab.value === 'knockout' ? '複賽' : '預賽 / 小組賽')
-      court.teamA = drawnMatch.teamA
-      court.teamB = drawnMatch.teamB
-      court.teamAEntryId = drawnMatch.teamAEntryId ?? null
-      court.teamBEntryId = drawnMatch.teamBEntryId ?? null
-      court.scoreA = 0
-      court.scoreB = 0
-      court.setA = 0
-      court.setB = 0
-      court.currentSet = 1
-      court.server = 'A'
-      court.status = '準備中'
-      court.elapsedSeconds = 0
-      court.isSaved = false
-      court.isReadyForReferee = false
-
-      localStorage.removeItem(STORAGE_CLEARED_KEY)
-      isClearedBefore.value = false
-
-      await broadcastCourtUpdate(court)
-      nextAutoMatchId.value = computeNextMatchId()
-}
-
-const addDrawnMatchToWaitingQueue = (drawnMatch, fallbackStageCode = '') => {
-      if (isMatchAlreadyFinished(drawnMatch, fallbackStageCode)) {
-        alert(
-          `⚠️ 此對戰（${drawnMatch.teamA} VS ${drawnMatch.teamB}）已存在於「已完賽歷史紀錄」，無法再加入等待區！`
-        )
-        return
-      }
-
-      const stageCode = resolveMatchStageCode(drawnMatch, fallbackStageCode)
-      const newId = computeNextMatchId()
-      waitingMatches.value.push({
-        id: newId,
-        eventCategory: drawnMatch.eventCategory || selectedEventTab.value,
-        round:
-          drawnMatch.round ||
-          drawnMatch.poolName ||
-          (stageCode === 'PLAYOFF' || stageTab.value === 'knockout' ? '複賽' : '預賽 / 小組賽'),
-        stageCode,
-        teamA: drawnMatch.teamA,
-        teamB: drawnMatch.teamB,
-        teamAEntryId: drawnMatch.teamAEntryId ?? null,
-        teamBEntryId: drawnMatch.teamBEntryId ?? null
-      })
-
-      localStorage.removeItem(STORAGE_CLEARED_KEY)
-      isClearedBefore.value = false
-      nextAutoMatchId.value = computeNextMatchId()
-}
-
-const handleTimetableDispatchToCourt = async (drawnMatch, courtId) => {
-      await dispatchDrawnMatchToCourt(drawnMatch, courtId)
-      isTimetableOpen.value = false
-}
-
-const dispatchEntryToCourt = async (entry, side, roundOverride = null) => {
-      const court =
-        courts.value.find((c) => c.courtId === targetCourtIdForDispatch.value) || courts.value[0]
-      if (!court) return
-
-      if (court.status === '已結束' && !court.isSaved) {
-        const proceed = confirm(
-          `⚠️ ${court.name} 的上一場比賽尚未儲存紀錄！確定要直接帶入新選手覆蓋嗎？`
-        )
-        if (!proceed) return
-      }
-
-      const isFreshMatch = court.status === '已結束' || (!court.teamA && !court.teamB)
-      if (isFreshMatch) {
-        court.matchId = computeNextMatchId()
-        court.scoreA = 0
-        court.scoreB = 0
-        court.setA = 0
-        court.setB = 0
-        court.currentSet = 1
-        court.server = 'A'
-        court.status = '準備中'
-        court.elapsedSeconds = 0
-        court.isSaved = false
-      }
-
-      court.eventCategory = entry.eventCategory || selectedEventTab.value || court.eventCategory
-      court.round =
-        roundOverride ||
-        (stageTab.value === 'knockout'
-          ? '複賽'
-          : targetRoundForDispatch.value || court.round || '預賽 / 小組賽')
-      court.isReadyForReferee = false
-
-      if (side === 'A') {
-        court.teamA = entry.displayTeamName
-        court.teamAEntryId = entry.entryId ?? null
-      } else {
-        court.teamB = entry.displayTeamName
-        court.teamBEntryId = entry.entryId ?? null
-      }
-
-      localStorage.removeItem(STORAGE_CLEARED_KEY)
-      isClearedBefore.value = false
-
-      await broadcastCourtUpdate(court)
-      nextAutoMatchId.value = computeNextMatchId()
-}
-
-const selectEntryForWaitingQueue = (entry, side) => {
-      if (side === 'A') {
-        draftQueueTeamA.value = entry
-      } else {
-        draftQueueTeamB.value = entry
-      }
-}
-
-const addDraftPairToWaitingMatches = () => {
-      if (!draftQueueTeamA.value || !draftQueueTeamB.value) {
-        alert('請先分別點選「+池A」與「+池B」！')
-        return
-      }
-
-      const newId = computeNextMatchId()
-      const eventCat =
-        draftQueueTeamA.value.eventCategory ||
-        draftQueueTeamB.value.eventCategory ||
-        selectedEventTab.value
-
-      waitingMatches.value.push({
-        id: newId,
-        eventCategory: eventCat,
-        round:
-          stageTab.value === 'knockout'
-            ? '複賽'
-            : targetRoundForDispatch.value || '預賽 / 小組賽',
-        teamA: draftQueueTeamA.value.displayTeamName,
-        teamB: draftQueueTeamB.value.displayTeamName,
-        teamAEntryId: draftQueueTeamA.value.entryId ?? null,
-        teamBEntryId: draftQueueTeamB.value.entryId ?? null
-      })
-
-      localStorage.removeItem(STORAGE_CLEARED_KEY)
-      isClearedBefore.value = false
-
-      draftQueueTeamA.value = null
-      draftQueueTeamB.value = null
-      nextAutoMatchId.value = computeNextMatchId()
-}
-
-const filteredHistory = computed(() => {
-      if (!searchQuery.value.trim()) return matchHistory.value
-      const kw = searchQuery.value.toLowerCase().trim()
-      return matchHistory.value.filter(
-        (record) =>
-          record.matchId.toLowerCase().includes(kw) ||
-          record.teamA.toLowerCase().includes(kw) ||
-          record.teamB.toLowerCase().includes(kw) ||
-          record.assignedAdmin.toLowerCase().includes(kw) ||
-          record.courtName.toLowerCase().includes(kw) ||
-          (record.eventCategory && record.eventCategory.toLowerCase().includes(kw))
-      )
-})
-
-let connection = null
-
-const formatTime = (totalSeconds) => {
-      const mins = Math.floor(totalSeconds / 60)
-      const secs = totalSeconds % 60
-      return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
-}
-
-const loadHistoryFromDb = async () => {
-      try {
-        const res = await fetch(`${apiBaseUrl}/api/matches/history`)
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const data = await res.json()
-        matchHistory.value = Array.isArray(data) ? data : []
-      } catch (e) {
-        console.error('從 Neon 撈取歷史紀錄失敗', e)
-      }
-}
-
-const subscribeAndSyncCourt = async (court) => {
-      if (!connection || connection.state !== signalR.HubConnectionState.Connected) return
-
-      await connection.invoke('JoinCourt', court.courtId)
-      const state = await connection.invoke('GetCourtInfo', court.courtId)
-
-      if (state && state.teamAName && state.teamAName !== '尚未設定隊伍 A') {
-        court.matchId = state.matchId || court.matchId
-        if (state.eventCategory) court.eventCategory = state.eventCategory
-        if (state.round) court.round = state.round
-        if (state.assignedAdmin) court.assignedAdmin = state.assignedAdmin
-        court.scoreA = state.teamAScore ?? 0
-        court.scoreB = state.teamBScore ?? 0
-        court.setA = state.setA ?? 0
-        court.setB = state.setB ?? 0
-        court.currentSet = state.currentSet ?? 1
-        court.teamA = state.teamAName
-        court.teamB = state.teamBName
-        court.status = state.status || '準備中'
-        court.elapsedSeconds = state.elapsedSeconds ?? 0
-        court.isSaved = matchHistory.value.some((h) => h.matchId === court.matchId)
-        court.isReadyForReferee = Boolean(state.isReadyForReferee)
-      } else {
-        await broadcastCourtUpdate(court, { silentNoConnection: true })
-      }
-}
-
-onMounted(async () => {
-      await refreshQrCodes()
-      await Promise.all([
-        loadDrawConfigs(),
-        loadRegisteredEntriesFromDb(),
-        loadHistoryFromDb(),
-        refreshNextMatchIdFromDb()
-      ])
-
-      connection = new signalR.HubConnectionBuilder()
-        .withUrl(hubUrl)
-        .withAutomaticReconnect()
-        .build()
-
-      connection.on('ReceiveScoreUpdate', (state) => {
-        const targetCourt = courts.value.find((c) => c.courtId === state.courtId)
-        if (targetCourt) {
-          if (targetCourt.status === '已結束' && state.status !== '已結束') {
-            targetCourt.isSaved = false
+          if (isMatchAlreadyFinished(drawnMatch, fallbackStageCode)) {
+            alert(
+              `⚠️ 此對戰（${drawnMatch.teamA} VS ${drawnMatch.teamB}）已存在於「已完賽歷史紀錄」，無法重複安排上場！`
+            )
+            return
           }
-          targetCourt.matchId = state.matchId
-          if (state.eventCategory) targetCourt.eventCategory = state.eventCategory
-          if (state.round) targetCourt.round = state.round
-          if (state.assignedAdmin) targetCourt.assignedAdmin = state.assignedAdmin
-          targetCourt.scoreA = state.teamAScore
-          targetCourt.scoreB = state.teamBScore
-          targetCourt.setA = state.setA
-          targetCourt.setB = state.setB
-          targetCourt.currentSet = state.currentSet
-          targetCourt.server = state.server
-          targetCourt.teamA = state.teamAName
-          targetCourt.teamB = state.teamBName
-          targetCourt.status = state.status
-          targetCourt.elapsedSeconds = state.elapsedSeconds
-          targetCourt.isReadyForReferee = Boolean(state.isReadyForReferee)
-          nextAutoMatchId.value = computeNextMatchId()
-        }
-      })
 
-      try {
-        await connection.start()
-        for (const court of courts.value) {
-          await subscribeAndSyncCourt(court)
-        }
-        nextAutoMatchId.value = computeNextMatchId()
-        console.log('大會管理端：SignalR 連線並同步場地成功！')
-      } catch (err) {
-        console.error('大會管理端連線失敗: ', err)
-      }
-})
+          const chosenCourtId = explicitCourtId || targetCourtIdForDispatch.value
+          const court = courts.value.find((c) => c.courtId === chosenCourtId) || courts.value[0]
+          if (!court) return
 
-const updateCourtCount = async (newCount) => {
-      const targetCount = Math.max(1, Math.min(8, Number(newCount) || 1))
-      const currentLen = courts.value.length
-      if (targetCount === currentLen) return
-
-      if (targetCount < currentLen) {
-        const removedCourts = courts.value.slice(targetCount)
-        const hasUnsaved = removedCourts.some((c) => c.status === '已結束' && !c.isSaved)
-        const hasActive = removedCourts.some((c) => c.status === '進行中')
-
-        if (hasUnsaved || hasActive) {
-          const ok = confirm(
-            '⚠️ 部分即將移除的場地目前「進行中」或「已結束尚未存檔」，確定要減少場地數量嗎？'
-          )
-          if (!ok) return
-        }
-
-        courts.value = courts.value.slice(0, targetCount)
-        if (!courts.value.some((c) => c.courtId === targetCourtIdForDispatch.value)) {
-          targetCourtIdForDispatch.value = courts.value[0]?.courtId || 'court_1'
-        }
-      } else {
-        for (let i = currentLen + 1; i <= targetCount; i++) {
-          const addedCourt = createEmptyCourt(i)
-          courts.value.push(addedCourt)
-
-          if (connection && connection.state === signalR.HubConnectionState.Connected) {
-            try {
-              await connection.invoke('JoinCourt', addedCourt.courtId)
-              await broadcastCourtUpdate(addedCourt, { silentNoConnection: true })
-            } catch (err) {
-              console.error(`加入 ${addedCourt.courtId} 失敗:`, err)
-            }
+          if (court.status === '已結束' && !court.isSaved) {
+            const proceed = confirm(
+              `⚠️ ${court.name} 的上一場比賽尚未儲存紀錄！確定要直接帶入新對戰覆蓋嗎？`
+            )
+            if (!proceed) return
           }
-        }
-      }
 
-      courtCount.value = targetCount
-      localStorage.setItem(STORAGE_COURT_COUNT_KEY, String(targetCount))
-      nextAutoMatchId.value = computeNextMatchId()
-}
-
-const clearAllGroups = async () => {
-      const ok = confirm(
-        '⚠️ 確定要清空「各場地運作與裁判指派總覽」的人員、裁判與目前場地資料（matches），並將各場地編號歸零（match_00）嗎？\n（已完賽歷史紀錄庫 match_log、抽籤設定與報名資料庫皆會完整保留）'
-      )
-      if (!ok) return
-
-      try {
-        const res = await fetch(`${apiBaseUrl}/api/matches/clear-courts`, {
-          method: 'DELETE'
-        })
-        if (!res.ok) {
-          const errText = await res.text()
-          throw new Error(errText || `HTTP ${res.status}`)
-        }
-
-        waitingMatches.value = []
-        isClearedBefore.value = true
-        localStorage.setItem(STORAGE_CLEARED_KEY, 'true')
-
-        for (const court of courts.value) {
-          court.matchId = 'match_00'
-          court.assignedAdmin = '尚未指派'
-          court.teamA = ''
-          court.teamB = ''
-          court.teamAEntryId = null
-          court.teamBEntryId = null
+          const stageCode = resolveMatchStageCode(drawnMatch, fallbackStageCode)
+          court.matchId = computeNextMatchId()
+          court.eventCategory = drawnMatch.eventCategory || selectedEventTab.value
+          court.round =
+            drawnMatch.round ||
+            drawnMatch.poolName ||
+            (stageCode === 'PLAYOFF' || stageTab.value === 'knockout' ? '複賽' : '預賽 / 小組賽')
+          court.teamA = drawnMatch.teamA
+          court.teamB = drawnMatch.teamB
+          court.teamAEntryId = drawnMatch.teamAEntryId ?? null
+          court.teamBEntryId = drawnMatch.teamBEntryId ?? null
           court.scoreA = 0
           court.scoreB = 0
           court.setA = 0
@@ -1461,211 +1141,532 @@ const clearAllGroups = async () => {
           court.isSaved = false
           court.isReadyForReferee = false
 
-          await broadcastCourtUpdate(court, { silentNoConnection: true })
-        }
+          localStorage.removeItem(STORAGE_CLEARED_KEY)
+          isClearedBefore.value = false
 
-        nextAutoMatchId.value = 'match_01'
-        alert('✅ 已清空各場地人員與狀態（matches），並將各場地編號歸零（match_00）！')
-      } catch (e) {
-        console.error('清空各場地資料失敗', e)
-        alert(`❌ 清空各場地資料失敗：${e.message || '請檢查後端連線！'}`)
-      }
+          await broadcastCourtUpdate(court)
+          nextAutoMatchId.value = computeNextMatchId()
+}
+
+const addDrawnMatchToWaitingQueue = (drawnMatch, fallbackStageCode = '') => {
+          if (isMatchAlreadyFinished(drawnMatch, fallbackStageCode)) {
+            alert(
+              `⚠️ 此對戰（${drawnMatch.teamA} VS ${drawnMatch.teamB}）已存在於「已完賽歷史紀錄」，無法再加入等待區！`
+            )
+            return
+          }
+
+          const stageCode = resolveMatchStageCode(drawnMatch, fallbackStageCode)
+          const newId = computeNextMatchId()
+          waitingMatches.value.push({
+            id: newId,
+            eventCategory: drawnMatch.eventCategory || selectedEventTab.value,
+            round:
+              drawnMatch.round ||
+              drawnMatch.poolName ||
+              (stageCode === 'PLAYOFF' || stageTab.value === 'knockout' ? '複賽' : '預賽 / 小組賽'),
+            stageCode,
+            teamA: drawnMatch.teamA,
+            teamB: drawnMatch.teamB,
+            teamAEntryId: drawnMatch.teamAEntryId ?? null,
+            teamBEntryId: drawnMatch.teamBEntryId ?? null
+          })
+
+          localStorage.removeItem(STORAGE_CLEARED_KEY)
+          isClearedBefore.value = false
+          nextAutoMatchId.value = computeNextMatchId()
+}
+
+const handleTimetableDispatchToCourt = async (drawnMatch, courtId) => {
+          await dispatchDrawnMatchToCourt(drawnMatch, courtId)
+          isTimetableOpen.value = false
+}
+
+const dispatchEntryToCourt = async (entry, side, roundOverride = null) => {
+          const court =
+            courts.value.find((c) => c.courtId === targetCourtIdForDispatch.value) || courts.value[0]
+          if (!court) return
+
+          if (court.status === '已結束' && !court.isSaved) {
+            const proceed = confirm(
+              `⚠️ ${court.name} 的上一場比賽尚未儲存紀錄！確定要直接帶入新選手覆蓋嗎？`
+            )
+            if (!proceed) return
+          }
+
+          const isFreshMatch = court.status === '已結束' || (!court.teamA && !court.teamB)
+          if (isFreshMatch) {
+            court.matchId = computeNextMatchId()
+            court.scoreA = 0
+            court.scoreB = 0
+            court.setA = 0
+            court.setB = 0
+            court.currentSet = 1
+            court.server = 'A'
+            court.status = '準備中'
+            court.elapsedSeconds = 0
+            court.isSaved = false
+          }
+
+          court.eventCategory = entry.eventCategory || selectedEventTab.value || court.eventCategory
+          court.round =
+            roundOverride ||
+            (stageTab.value === 'knockout'
+              ? '複賽'
+              : targetRoundForDispatch.value || court.round || '預賽 / 小組賽')
+          court.isReadyForReferee = false
+
+          if (side === 'A') {
+            court.teamA = entry.displayTeamName
+            court.teamAEntryId = entry.entryId ?? null
+          } else {
+            court.teamB = entry.displayTeamName
+            court.teamBEntryId = entry.entryId ?? null
+          }
+
+          localStorage.removeItem(STORAGE_CLEARED_KEY)
+          isClearedBefore.value = false
+
+          await broadcastCourtUpdate(court)
+          nextAutoMatchId.value = computeNextMatchId()
+}
+
+const selectEntryForWaitingQueue = (entry, side) => {
+          if (side === 'A') {
+            draftQueueTeamA.value = entry
+          } else {
+            draftQueueTeamB.value = entry
+          }
+}
+
+const addDraftPairToWaitingMatches = () => {
+          if (!draftQueueTeamA.value || !draftQueueTeamB.value) {
+            alert('請先分別點選「+池A」與「+池B」！')
+            return
+          }
+
+          const newId = computeNextMatchId()
+          const eventCat =
+            draftQueueTeamA.value.eventCategory ||
+            draftQueueTeamB.value.eventCategory ||
+            selectedEventTab.value
+
+          waitingMatches.value.push({
+            id: newId,
+            eventCategory: eventCat,
+            round:
+              stageTab.value === 'knockout'
+                ? '複賽'
+                : targetRoundForDispatch.value || '預賽 / 小組賽',
+            teamA: draftQueueTeamA.value.displayTeamName,
+            teamB: draftQueueTeamB.value.displayTeamName,
+            teamAEntryId: draftQueueTeamA.value.entryId ?? null,
+            teamBEntryId: draftQueueTeamB.value.entryId ?? null
+          })
+
+          localStorage.removeItem(STORAGE_CLEARED_KEY)
+          isClearedBefore.value = false
+
+          draftQueueTeamA.value = null
+          draftQueueTeamB.value = null
+          nextAutoMatchId.value = computeNextMatchId()
+}
+
+const filteredHistory = computed(() => {
+          if (!searchQuery.value.trim()) return matchHistory.value
+          const kw = searchQuery.value.toLowerCase().trim()
+          return matchHistory.value.filter(
+            (record) =>
+              record.matchId.toLowerCase().includes(kw) ||
+              record.teamA.toLowerCase().includes(kw) ||
+              record.teamB.toLowerCase().includes(kw) ||
+              record.assignedAdmin.toLowerCase().includes(kw) ||
+              record.courtName.toLowerCase().includes(kw) ||
+              (record.eventCategory && record.eventCategory.toLowerCase().includes(kw))
+          )
+})
+
+let connection = null
+
+const formatTime = (totalSeconds) => {
+          const mins = Math.floor(totalSeconds / 60)
+          const secs = totalSeconds % 60
+          return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
+}
+
+const loadHistoryFromDb = async () => {
+          try {
+            const res = await fetch(`${apiBaseUrl}/api/matches/history`)
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
+            const data = await res.json()
+            matchHistory.value = Array.isArray(data) ? data : []
+          } catch (e) {
+            console.error('從 Neon 撈取歷史紀錄失敗', e)
+          }
+}
+
+const subscribeAndSyncCourt = async (court) => {
+          if (!connection || connection.state !== signalR.HubConnectionState.Connected) return
+
+          await connection.invoke('JoinCourt', court.courtId)
+          const state = await connection.invoke('GetCourtInfo', court.courtId)
+
+          if (state && state.teamAName && state.teamAName !== '尚未設定隊伍 A') {
+            court.matchId = state.matchId || court.matchId
+            if (state.eventCategory) court.eventCategory = state.eventCategory
+            if (state.round) court.round = state.round
+            if (state.assignedAdmin) court.assignedAdmin = state.assignedAdmin
+            court.scoreA = state.teamAScore ?? 0
+            court.scoreB = state.teamBScore ?? 0
+            court.setA = state.setA ?? 0
+            court.setB = state.setB ?? 0
+            court.currentSet = state.currentSet ?? 1
+            court.teamA = state.teamAName
+            court.teamB = state.teamBName
+            court.status = state.status || '準備中'
+            court.elapsedSeconds = state.elapsedSeconds ?? 0
+            court.isSaved = matchHistory.value.some((h) => h.matchId === court.matchId)
+            court.isReadyForReferee = Boolean(state.isReadyForReferee)
+          } else {
+            await broadcastCourtUpdate(court, { silentNoConnection: true })
+          }
+}
+
+onMounted(async () => {
+          await refreshQrCodes()
+          await Promise.all([
+            loadDrawConfigs(),
+            loadRegisteredEntriesFromDb(),
+            loadHistoryFromDb(),
+            refreshNextMatchIdFromDb()
+          ])
+
+          connection = new signalR.HubConnectionBuilder()
+            .withUrl(hubUrl)
+            .withAutomaticReconnect()
+            .build()
+
+          connection.on('ReceiveScoreUpdate', (state) => {
+            const targetCourt = courts.value.find((c) => c.courtId === state.courtId)
+            if (targetCourt) {
+              if (targetCourt.status === '已結束' && state.status !== '已結束') {
+                targetCourt.isSaved = false
+              }
+              targetCourt.matchId = state.matchId
+              if (state.eventCategory) targetCourt.eventCategory = state.eventCategory
+              if (state.round) targetCourt.round = state.round
+              if (state.assignedAdmin) targetCourt.assignedAdmin = state.assignedAdmin
+              targetCourt.scoreA = state.teamAScore
+              targetCourt.scoreB = state.teamBScore
+              targetCourt.setA = state.setA
+              targetCourt.setB = state.setB
+              targetCourt.currentSet = state.currentSet
+              targetCourt.server = state.server
+              targetCourt.teamA = state.teamAName
+              targetCourt.teamB = state.teamBName
+              targetCourt.status = state.status
+              targetCourt.elapsedSeconds = state.elapsedSeconds
+              targetCourt.isReadyForReferee = Boolean(state.isReadyForReferee)
+              nextAutoMatchId.value = computeNextMatchId()
+            }
+          })
+
+          try {
+            await connection.start()
+            for (const court of courts.value) {
+              await subscribeAndSyncCourt(court)
+            }
+            nextAutoMatchId.value = computeNextMatchId()
+            console.log('大會管理端：SignalR 連線並同步場地成功！')
+          } catch (err) {
+            console.error('大會管理端連線失敗: ', err)
+          }
+})
+
+const updateCourtCount = async (newCount) => {
+          const targetCount = Math.max(1, Math.min(8, Number(newCount) || 1))
+          const currentLen = courts.value.length
+          if (targetCount === currentLen) return
+
+          if (targetCount < currentLen) {
+            const removedCourts = courts.value.slice(targetCount)
+            const hasUnsaved = removedCourts.some((c) => c.status === '已結束' && !c.isSaved)
+            const hasActive = removedCourts.some((c) => c.status === '進行中')
+
+            if (hasUnsaved || hasActive) {
+              const ok = confirm(
+                '⚠️ 部分即將移除的場地目前「進行中」或「已結束尚未存檔」，確定要減少場地數量嗎？'
+              )
+              if (!ok) return
+            }
+
+            courts.value = courts.value.slice(0, targetCount)
+            if (!courts.value.some((c) => c.courtId === targetCourtIdForDispatch.value)) {
+              targetCourtIdForDispatch.value = courts.value[0]?.courtId || 'court_1'
+            }
+          } else {
+            for (let i = currentLen + 1; i <= targetCount; i++) {
+              const addedCourt = createEmptyCourt(i)
+              courts.value.push(addedCourt)
+
+              if (connection && connection.state === signalR.HubConnectionState.Connected) {
+                try {
+                  await connection.invoke('JoinCourt', addedCourt.courtId)
+                  await broadcastCourtUpdate(addedCourt, { silentNoConnection: true })
+                } catch (err) {
+                  console.error(`加入 ${addedCourt.courtId} 失敗:`, err)
+                }
+              }
+            }
+          }
+
+          courtCount.value = targetCount
+          localStorage.setItem(STORAGE_COURT_COUNT_KEY, String(targetCount))
+          nextAutoMatchId.value = computeNextMatchId()
+}
+
+const clearAllGroups = async () => {
+          const ok = confirm(
+            '⚠️ 確定要清空「各場地運作與裁判指派總覽」的人員、裁判與目前場地資料（matches），並將各場地編號歸零（match_00）嗎？\n（已完賽歷史紀錄庫 match_log、抽籤設定與報名資料庫皆會完整保留）'
+          )
+          if (!ok) return
+
+          try {
+            const res = await fetch(`${apiBaseUrl}/api/matches/clear-courts`, {
+              method: 'DELETE'
+            })
+            if (!res.ok) {
+              const errText = await res.text()
+              throw new Error(errText || `HTTP ${res.status}`)
+            }
+
+            waitingMatches.value = []
+            isClearedBefore.value = true
+            localStorage.setItem(STORAGE_CLEARED_KEY, 'true')
+
+            for (const court of courts.value) {
+              court.matchId = 'match_00'
+              court.assignedAdmin = '尚未指派'
+              court.teamA = ''
+              court.teamB = ''
+              court.teamAEntryId = null
+              court.teamBEntryId = null
+              court.scoreA = 0
+              court.scoreB = 0
+              court.setA = 0
+              court.setB = 0
+              court.currentSet = 1
+              court.server = 'A'
+              court.status = '準備中'
+              court.elapsedSeconds = 0
+              court.isSaved = false
+              court.isReadyForReferee = false
+
+              await broadcastCourtUpdate(court, { silentNoConnection: true })
+            }
+
+            nextAutoMatchId.value = 'match_01'
+            alert('✅ 已清空各場地人員與狀態（matches），並將各場地編號歸零（match_00）！')
+          } catch (e) {
+            console.error('清空各場地資料失敗', e)
+            alert(`❌ 清空各場地資料失敗：${e.message || '請檢查後端連線！'}`)
+          }
 }
 
 const handleTeamNameBlur = async (court) => {
-      court.isReadyForReferee = false
-      await broadcastCourtUpdate(court)
+          court.isReadyForReferee = false
+          await broadcastCourtUpdate(court)
 }
 
 const saveMatchRecord = async (court) => {
-      let winner = '平手'
-      if (court.setA > court.setB) winner = court.teamA
-      else if (court.setB > court.setA) winner = court.teamB
-      else if (court.scoreA > court.scoreB) winner = court.teamA
-      else if (court.scoreB > court.scoreA) winner = court.teamB
+          let winner = '平手'
+          if (court.setA > court.setB) winner = court.teamA
+          else if (court.setB > court.setA) winner = court.teamB
+          else if (court.scoreA > court.scoreB) winner = court.teamA
+          else if (court.scoreB > court.scoreA) winner = court.teamB
 
-      const now = new Date()
-      const timeString = `${now.getFullYear()}/${(now.getMonth() + 1)
-        .toString()
-        .padStart(2, '0')}/${now.getDate().toString().padStart(2, '0')} ${now
-        .getHours()
-        .toString()
-        .padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`
+          const now = new Date()
+          const timeString = `${now.getFullYear()}/${(now.getMonth() + 1)
+            .toString()
+            .padStart(2, '0')}/${now.getDate().toString().padStart(2, '0')} ${now
+            .getHours()
+            .toString()
+            .padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`
 
-      const record = {
-        recordId: Date.now(),
-        matchId: court.matchId,
-        courtId: court.courtId,
-        courtName: court.name,
-        eventCategory: court.eventCategory || '',
-        round: court.round || '預賽 / 小組賽',
-        assignedAdmin: court.assignedAdmin,
-        teamA: court.teamA,
-        teamB: court.teamB,
-        scoreA: court.scoreA,
-        scoreB: court.scoreB,
-        setA: court.setA,
-        setB: court.setB,
-        winner,
-        duration: formatTime(court.elapsedSeconds),
-        logType: 'FINISHED_RECORD',
-        status: court.status,
-        savedAt: timeString
-      }
+          const record = {
+            recordId: Date.now(),
+            matchId: court.matchId,
+            courtId: court.courtId,
+            courtName: court.name,
+            eventCategory: court.eventCategory || '',
+            round: court.round || '預賽 / 小組賽',
+            assignedAdmin: court.assignedAdmin,
+            teamA: court.teamA,
+            teamB: court.teamB,
+            scoreA: court.scoreA,
+            scoreB: court.scoreB,
+            setA: court.setA,
+            setB: court.setB,
+            winner,
+            duration: formatTime(court.elapsedSeconds),
+            logType: 'FINISHED_RECORD',
+            status: court.status,
+            savedAt: timeString
+          }
 
-      try {
-        const res = await fetch(`${apiBaseUrl}/api/matches/history`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(record)
-        })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          try {
+            const res = await fetch(`${apiBaseUrl}/api/matches/history`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(record)
+            })
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
 
-        await loadHistoryFromDb()
-        await refreshNextMatchIdFromDb()
-        court.isSaved = true
-        alert(`✅ 比賽紀錄已存入 Neon（match_log）！\n【${court.teamA} vs ${court.teamB}】\n勝方：${winner}`)
-      } catch (e) {
-        console.error('儲存歷史紀錄到 Neon 失敗', e)
-        alert('❌ 儲存歷史紀錄到資料庫失敗，請檢查後端連線！')
-      }
+            await loadHistoryFromDb()
+            await refreshNextMatchIdFromDb()
+            court.isSaved = true
+            alert(`✅ 比賽紀錄已存入 Neon（match_log）！\n【${court.teamA} vs ${court.teamB}】\n勝方：${winner}`)
+          } catch (e) {
+            console.error('儲存歷史紀錄到 Neon 失敗', e)
+            alert('❌ 儲存歷史紀錄到資料庫失敗，請檢查後端連線！')
+          }
 }
 
 const deleteHistoryRecord = async (recordId) => {
-      if (!confirm('確定要刪除這筆比賽紀錄嗎？')) return
-      try {
-        const res = await fetch(`${apiBaseUrl}/api/matches/history/${recordId}`, {
-          method: 'DELETE'
-        })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        matchHistory.value = matchHistory.value.filter((r) => r.recordId !== recordId)
-        await refreshNextMatchIdFromDb()
-      } catch (e) {
-        console.error('刪除歷史紀錄失敗', e)
-        alert('❌ 刪除失敗，請稍後再試')
-      }
+          if (!confirm('確定要刪除這筆比賽紀錄嗎？')) return
+          try {
+            const res = await fetch(`${apiBaseUrl}/api/matches/history/${recordId}`, {
+              method: 'DELETE'
+            })
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
+            matchHistory.value = matchHistory.value.filter((r) => r.recordId !== recordId)
+            await refreshNextMatchIdFromDb()
+          } catch (e) {
+            console.error('刪除歷史紀錄失敗', e)
+            alert('❌ 刪除失敗，請稍後再試')
+          }
 }
 
 const clearAllHistory = async () => {
-      if (!confirm('⚠️ 警告：確定要清空「所有」歷史比賽紀錄嗎？')) return
-      try {
-        const res = await fetch(`${apiBaseUrl}/api/matches/history`, {
-          method: 'DELETE'
-        })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        matchHistory.value = []
-        await refreshNextMatchIdFromDb()
-      } catch (e) {
-        console.error('清空歷史紀錄失敗', e)
-        alert('❌ 清空失敗，請稍後再試')
-      }
+          if (!confirm('⚠️ 警告：確定要清空「所有」歷史比賽紀錄嗎？')) return
+          try {
+            const res = await fetch(`${apiBaseUrl}/api/matches/history`, {
+              method: 'DELETE'
+            })
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
+            matchHistory.value = []
+            await refreshNextMatchIdFromDb()
+          } catch (e) {
+            console.error('清空歷史紀錄失敗', e)
+            alert('❌ 清空失敗，請稍後再試')
+          }
 }
 
 const addNewAdmin = () => {
-      if (!newAdminName.value.trim()) {
-        alert('請輸入裁判姓名！')
-        return
-      }
-      availableAdmins.value.push(newAdminName.value.trim())
-      newAdminName.value = ''
+          if (!newAdminName.value.trim()) {
+            alert('請輸入裁判姓名！')
+            return
+          }
+          availableAdmins.value.push(newAdminName.value.trim())
+          newAdminName.value = ''
 }
 
 const removeAdmin = (index) => {
-      availableAdmins.value.splice(index, 1)
+          availableAdmins.value.splice(index, 1)
 }
 
 const removeWaitingMatch = (index) => {
-      waitingMatches.value.splice(index, 1)
-      nextAutoMatchId.value = computeNextMatchId()
+          waitingMatches.value.splice(index, 1)
+          nextAutoMatchId.value = computeNextMatchId()
 }
 
 const assignMatchToCourt = async (court, waitingMatch) => {
-      if (court.status === '已結束' && !court.isSaved) {
-        const proceed = confirm(
-          `⚠️ ${court.name} 的上一場比賽尚未儲存紀錄！確定要直接覆蓋嗎？`
-        )
-        if (!proceed) return
-      }
+          if (court.status === '已結束' && !court.isSaved) {
+            const proceed = confirm(
+              `⚠️ ${court.name} 的上一場比賽尚未儲存紀錄！確定要直接覆蓋嗎？`
+            )
+            if (!proceed) return
+          }
 
-      court.matchId = waitingMatch.id
-      court.eventCategory = waitingMatch.eventCategory || '男子單打'
-      court.round = waitingMatch.round || '預賽 / 小組賽'
-      court.teamA = waitingMatch.teamA
-      court.teamB = waitingMatch.teamB
-      court.teamAEntryId = waitingMatch.teamAEntryId ?? null
-      court.teamBEntryId = waitingMatch.teamBEntryId ?? null
-      court.scoreA = 0
-      court.scoreB = 0
-      court.setA = 0
-      court.setB = 0
-      court.currentSet = 1
-      court.server = 'A'
-      court.status = '準備中'
-      court.elapsedSeconds = 0
-      court.isSaved = false
-      court.isReadyForReferee = false
+          court.matchId = waitingMatch.id
+          court.eventCategory = waitingMatch.eventCategory || '男子單打'
+          court.round = waitingMatch.round || '預賽 / 小組賽'
+          court.teamA = waitingMatch.teamA
+          court.teamB = waitingMatch.teamB
+          court.teamAEntryId = waitingMatch.teamAEntryId ?? null
+          court.teamBEntryId = waitingMatch.teamBEntryId ?? null
+          court.scoreA = 0
+          court.scoreB = 0
+          court.setA = 0
+          court.setB = 0
+          court.currentSet = 1
+          court.server = 'A'
+          court.status = '準備中'
+          court.elapsedSeconds = 0
+          court.isSaved = false
+          court.isReadyForReferee = false
 
-      waitingMatches.value = waitingMatches.value.filter((m) => m.id !== waitingMatch.id)
+          waitingMatches.value = waitingMatches.value.filter((m) => m.id !== waitingMatch.id)
 
-      await broadcastCourtUpdate(court)
-      nextAutoMatchId.value = computeNextMatchId()
+          await broadcastCourtUpdate(court)
+          nextAutoMatchId.value = computeNextMatchId()
 }
 
 const confirmReadyForReferee = async (court) => {
-      const nameA = (court.teamA || '').trim()
-      const nameB = (court.teamB || '').trim()
-      if (!nameA || !nameB || nameA === '尚未設定隊伍 A' || nameB === '尚未設定隊伍 B') {
-        alert('請先完整設定 A 隊與 B 隊選手名稱！')
-        return
-      }
+          const nameA = (court.teamA || '').trim()
+          const nameB = (court.teamB || '').trim()
+          if (!nameA || !nameB || nameA === '尚未設定隊伍 A' || nameB === '尚未設定隊伍 B') {
+            alert('請先完整設定 A 隊與 B 隊選手名稱！')
+            return
+          }
 
-      court.teamA = nameA
-      court.teamB = nameB
-      if (court.status === '已結束') {
-        court.scoreA = 0
-        court.scoreB = 0
-        court.setA = 0
-        court.setB = 0
-        court.currentSet = 1
-        court.elapsedSeconds = 0
-        court.isSaved = false
-      }
-      court.status = '準備中'
-      court.isReadyForReferee = true
+          court.teamA = nameA
+          court.teamB = nameB
+          if (court.status === '已結束') {
+            court.scoreA = 0
+            court.scoreB = 0
+            court.setA = 0
+            court.setB = 0
+            court.currentSet = 1
+            court.elapsedSeconds = 0
+            court.isSaved = false
+          }
+          court.status = '準備中'
+          court.isReadyForReferee = true
 
-      await broadcastCourtUpdate(court)
-      alert(
-        `📣 已通知 ${court.name} 裁判端！\n選手：【${court.teamA} VS ${court.teamB}】\n裁判端現在可以點擊「▶ 開始比賽」。`
-      )
+          await broadcastCourtUpdate(court)
+          alert(
+            `📣 已通知 ${court.name} 裁判端！\n選手：【${court.teamA} VS ${court.teamB}】\n裁判端現在可以點擊「▶ 開始比賽」。`
+          )
 }
 
 const broadcastCourtUpdate = async (court, options = {}) => {
-      if (connection && connection.state === signalR.HubConnectionState.Connected) {
-        try {
-          await connection.invoke('UpdateScore', {
-            courtId: court.courtId,
-            matchId: court.matchId,
-            eventCategory: court.eventCategory || '男子單打',
-            round: court.round || '預賽 / 小組賽',
-            assignedAdmin: court.assignedAdmin || '尚未指派',
-            teamAScore: court.scoreA,
-            teamBScore: court.scoreB,
-            setA: court.setA,
-            setB: court.setB,
-            currentSet: court.currentSet,
-            server: court.server,
-            teamAName: court.teamA || '',
-            teamBName: court.teamB || '',
-            status: court.status,
-            elapsedSeconds: court.elapsedSeconds,
-            isReadyForReferee: Boolean(court.isReadyForReferee)
-          })
-        } catch (err) {
-          console.error('廣播場地更新失敗:', err)
-        }
-      } else if (!options.silentNoConnection) {
-        alert('⚠️ SignalR 尚未連線到後端伺服器，無法同步資料！')
-      }
+          if (connection && connection.state === signalR.HubConnectionState.Connected) {
+            try {
+              await connection.invoke('UpdateScore', {
+                courtId: court.courtId,
+                matchId: court.matchId,
+                eventCategory: court.eventCategory || '男子單打',
+                round: court.round || '預賽 / 小組賽',
+                assignedAdmin: court.assignedAdmin || '尚未指派',
+                teamAScore: court.scoreA,
+                teamBScore: court.scoreB,
+                setA: court.setA,
+                setB: court.setB,
+                currentSet: court.currentSet,
+                server: court.server,
+                teamAName: court.teamA || '',
+                teamBName: court.teamB || '',
+                status: court.status,
+                elapsedSeconds: court.elapsedSeconds,
+                isReadyForReferee: Boolean(court.isReadyForReferee)
+              })
+            } catch (err) {
+              console.error('廣播場地更新失敗:', err)
+            }
+          } else if (!options.silentNoConnection) {
+            alert('⚠️ SignalR 尚未連線到後端伺服器，無法同步資料！')
+          }
 }
 </script>
 
@@ -1693,7 +1694,7 @@ const broadcastCourtUpdate = async (court, options = {}) => {
                     ⚙️ 賽程分組與抽籤設定
                 </button>
                 <button @click="goToRegistrationHome" class="btn-registration-home" type="button">
-                    📝 前往報名首頁
+                    📝 前往報名首頁 ↗
                 </button>
                 <button @click="clearAllGroups" class="btn-clear-groups" type="button">
                     🗑️ 清空各場地總覽
@@ -2121,7 +2122,7 @@ const broadcastCourtUpdate = async (court, options = {}) => {
                         </div>
 
                         <div v-else-if="filteredRegisteredEntries.length === 0" class="db-empty-box">
-                            目前「{{ selectedEventTab }}」尚無已報名資料，可點上方「📝 前往報名首頁」新增報名。
+                            目前「{{ selectedEventTab }}」尚無已報名資料，可點上方「📝 前往報名首頁 ↗」新增報名。
                         </div>
 
                         <div v-else class="registered-entries-list">

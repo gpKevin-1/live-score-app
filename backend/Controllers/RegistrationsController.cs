@@ -84,6 +84,21 @@ public class RegistrationsController : ControllerBase
         List<EntryInput> Entries
     );
 
+    public record PairEntriesRequest(
+        string EventCategory,
+        long? EntryId,
+        long? PartnerEntryId,
+        string? PartnerCode,
+        string? TeamAName,
+        string? TeamBName,
+        string? PairedDisplayTeamName
+    );
+
+    public record UnpairEntryRequest(
+        long? EntryId,
+        string? EventCategory
+    );
+
     private static async Task EnsureTablesExistAsync(NpgsqlConnection conn)
     {
         const string createSql = @"
@@ -107,6 +122,78 @@ public class RegistrationsController : ControllerBase
 
         await using var cmd = new NpgsqlCommand(createSql, conn);
         await cmd.ExecuteNonQueryAsync();
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GetRegistrations()
+    {
+        try
+        {
+            await using var conn = new NpgsqlConnection(_connectionString);
+            await conn.OpenAsync();
+            await EnsureTablesExistAsync(conn);
+
+            const string sql = @"
+                SELECT
+                    r.id,
+                    r.pairing_code,
+                    r.name,
+                    r.gender,
+                    r.skill_level,
+                    r.created_at,
+                    e.id AS entry_id,
+                    e.event_category,
+                    e.partner_code_input,
+                    e.matched_registration_id,
+                    e.matched_partner_name
+                FROM registrations r
+                LEFT JOIN registration_entries e ON e.registration_id = r.id
+                ORDER BY r.id ASC, e.id ASC;";
+
+            await using var cmd = new NpgsqlCommand(sql, conn);
+            await using var reader = await cmd.ExecuteReaderAsync();
+
+            var playersById = new Dictionary<int, Dictionary<string, object?>>();
+
+            while (await reader.ReadAsync())
+            {
+                var regId = reader.GetInt32(0);
+                if (!playersById.TryGetValue(regId, out var player))
+                {
+                    player = new Dictionary<string, object?>
+                    {
+                        ["id"] = regId,
+                        ["pairingCode"] = reader.GetString(1),
+                        ["name"] = reader.GetString(2),
+                        ["gender"] = reader.GetString(3),
+                        ["skillLevel"] = reader.GetString(4),
+                        ["createdAt"] = reader.GetDateTime(5),
+                        ["entries"] = new List<object>()
+                    };
+                    playersById[regId] = player;
+                }
+
+                if (!reader.IsDBNull(6))
+                {
+                    var entries = (List<object>)player["entries"]!;
+                    entries.Add(new
+                    {
+                        entryId = reader.GetInt32(6),
+                        eventCategory = reader.IsDBNull(7) ? null : reader.GetString(7),
+                        partnerCodeInput = reader.IsDBNull(8) ? null : reader.GetString(8),
+                        matchedRegistrationId = reader.IsDBNull(9) ? (int?)null : reader.GetInt32(9),
+                        matchedPartnerName = reader.IsDBNull(10) ? null : reader.GetString(10)
+                    });
+                }
+            }
+
+            return Ok(playersById.Values);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "取得報名名單時發生錯誤");
+            return StatusCode(500, new { message = $"讀取報名名單失敗：{ex.Message}" });
+        }
     }
 
     [HttpGet("lookup")]
@@ -223,20 +310,64 @@ public class RegistrationsController : ControllerBase
             await using var tx = await conn.BeginTransactionAsync();
             try
             {
-                var pairingCode = await GenerateUniquePairingCodeAsync(conn, tx);
+                int targetRegId = 0;
+                string pairingCode = "";
 
-                const string insertRegSql = @"
-                    INSERT INTO registrations (pairing_code, name, gender, skill_level)
-                    VALUES (@pairingCode, @name, @gender, @skillLevel)
-                    RETURNING id;";
+                const string findExistingPlayerSql = @"
+                    SELECT id, pairing_code
+                    FROM registrations
+                    WHERE LOWER(TRIM(name)) = LOWER(TRIM(@name))
+                    ORDER BY id ASC
+                    LIMIT 1;";
 
-                await using var insertRegCmd = new NpgsqlCommand(insertRegSql, conn, tx);
-                insertRegCmd.Parameters.AddWithValue("pairingCode", pairingCode);
-                insertRegCmd.Parameters.AddWithValue("name", normalizedName);
-                insertRegCmd.Parameters.AddWithValue("gender", normalizedGender);
-                insertRegCmd.Parameters.AddWithValue("skillLevel", normalizedSkillLevel);
+                await using (var existCmd = new NpgsqlCommand(findExistingPlayerSql, conn, tx))
+                {
+                    existCmd.Parameters.AddWithValue("name", normalizedName);
+                    await using var existReader = await existCmd.ExecuteReaderAsync();
+                    if (await existReader.ReadAsync())
+                    {
+                        targetRegId = existReader.GetInt32(0);
+                        pairingCode = existReader.GetString(1);
+                    }
+                }
 
-                var newRegId = Convert.ToInt32(await insertRegCmd.ExecuteScalarAsync());
+                if (targetRegId > 0)
+                {
+                    const string updateExistingPlayerSql = @"
+                        UPDATE registrations
+                        SET gender = @gender,
+                            skill_level = @skillLevel
+                        WHERE id = @id;";
+
+                    await using var updRegCmd = new NpgsqlCommand(updateExistingPlayerSql, conn, tx);
+                    updRegCmd.Parameters.AddWithValue("gender", normalizedGender);
+                    updRegCmd.Parameters.AddWithValue("skillLevel", normalizedSkillLevel);
+                    updRegCmd.Parameters.AddWithValue("id", targetRegId);
+                    await updRegCmd.ExecuteNonQueryAsync();
+                }
+                else
+                {
+                    pairingCode = await GenerateUniquePairingCodeAsync(conn, tx);
+
+                    const string insertRegSql = @"
+                        INSERT INTO registrations (pairing_code, name, gender, skill_level)
+                        VALUES (@pairingCode, @name, @gender, @skillLevel)
+                        RETURNING id;";
+
+                    await using var insertRegCmd = new NpgsqlCommand(insertRegSql, conn, tx);
+                    insertRegCmd.Parameters.AddWithValue("pairingCode", pairingCode);
+                    insertRegCmd.Parameters.AddWithValue("name", normalizedName);
+                    insertRegCmd.Parameters.AddWithValue("gender", normalizedGender);
+                    insertRegCmd.Parameters.AddWithValue("skillLevel", normalizedSkillLevel);
+
+                    targetRegId = Convert.ToInt32(await insertRegCmd.ExecuteScalarAsync());
+                }
+
+                const string checkDuplicateCategorySql = @"
+                    SELECT 1
+                    FROM registration_entries
+                    WHERE registration_id = @regId AND event_category = @category
+                    LIMIT 1;";
 
                 const string insertEntrySql = @"
                     INSERT INTO registration_entries
@@ -259,23 +390,34 @@ public class RegistrationsController : ControllerBase
                     var category = entry.EventCategory.Trim();
                     resolvedPartners.TryGetValue(i, out var matched);
 
-                    await using var entryCmd = new NpgsqlCommand(insertEntrySql, conn, tx);
-                    entryCmd.Parameters.AddWithValue("regId", newRegId);
-                    entryCmd.Parameters.AddWithValue("category", category);
-                    entryCmd.Parameters.AddWithValue("partnerCodeInput",
-                        string.IsNullOrWhiteSpace(entry.PartnerCodeInput) ? DBNull.Value : entry.PartnerCodeInput.Trim().ToUpperInvariant());
-                    entryCmd.Parameters.AddWithValue("matchedRegId",
-                        matched.PartnerId > 0 ? matched.PartnerId : DBNull.Value);
-                    entryCmd.Parameters.AddWithValue("matchedPartnerName",
-                        !string.IsNullOrEmpty(matched.PartnerName) ? matched.PartnerName : DBNull.Value);
+                    var alreadyInCategory = false;
+                    await using (var dupCmd = new NpgsqlCommand(checkDuplicateCategorySql, conn, tx))
+                    {
+                        dupCmd.Parameters.AddWithValue("regId", targetRegId);
+                        dupCmd.Parameters.AddWithValue("category", category);
+                        alreadyInCategory = await dupCmd.ExecuteScalarAsync() != null;
+                    }
 
-                    await entryCmd.ExecuteNonQueryAsync();
+                    if (!alreadyInCategory)
+                    {
+                        await using var entryCmd = new NpgsqlCommand(insertEntrySql, conn, tx);
+                        entryCmd.Parameters.AddWithValue("regId", targetRegId);
+                        entryCmd.Parameters.AddWithValue("category", category);
+                        entryCmd.Parameters.AddWithValue("partnerCodeInput",
+                            string.IsNullOrWhiteSpace(entry.PartnerCodeInput) ? DBNull.Value : entry.PartnerCodeInput.Trim().ToUpperInvariant());
+                        entryCmd.Parameters.AddWithValue("matchedRegId",
+                            matched.PartnerId > 0 ? matched.PartnerId : DBNull.Value);
+                        entryCmd.Parameters.AddWithValue("matchedPartnerName",
+                            !string.IsNullOrEmpty(matched.PartnerName) ? matched.PartnerName : DBNull.Value);
 
-                    if (matched.PartnerId > 0)
+                        await entryCmd.ExecuteNonQueryAsync();
+                    }
+
+                    if (matched.PartnerId > 0 && matched.PartnerId != targetRegId)
                     {
                         await using var updateFirstCmd = new NpgsqlCommand(updateFirstPlayerEntrySql, conn, tx);
                         updateFirstCmd.Parameters.AddWithValue("newPairingCode", pairingCode);
-                        updateFirstCmd.Parameters.AddWithValue("newRegId", newRegId);
+                        updateFirstCmd.Parameters.AddWithValue("newRegId", targetRegId);
                         updateFirstCmd.Parameters.AddWithValue("newPartnerName", normalizedName);
                         updateFirstCmd.Parameters.AddWithValue("firstRegId", matched.PartnerId);
                         updateFirstCmd.Parameters.AddWithValue("category", category);
@@ -288,7 +430,7 @@ public class RegistrationsController : ControllerBase
 
                 return Ok(new
                 {
-                    id = newRegId,
+                    id = targetRegId,
                     pairingCode,
                     name = normalizedName,
                     gender = normalizedGender,
@@ -305,6 +447,218 @@ public class RegistrationsController : ControllerBase
         {
             _logger.LogError(ex, "建立報名資料時發生錯誤");
             return StatusCode(500, new { message = $"送出失敗：{ex.Message}" });
+        }
+    }
+
+    [HttpPost("pair")]
+    public async Task<IActionResult> PairEntries([FromBody] PairEntriesRequest? req)
+    {
+        if (req == null || string.IsNullOrWhiteSpace(req.EventCategory) || (!req.EntryId.HasValue && !req.PartnerEntryId.HasValue))
+        {
+            return BadRequest(new { message = "請提供組別與要配對的報名資料" });
+        }
+
+        await using var conn = new NpgsqlConnection(_connectionString);
+        await conn.OpenAsync();
+        await EnsureTablesExistAsync(conn);
+
+        await using var tx = await conn.BeginTransactionAsync();
+        try
+        {
+            (int Id, int RegId, string Name, string Code)? entryA = null;
+            (int Id, int RegId, string Name, string Code)? entryB = null;
+
+            const string queryEntrySql = @"
+                SELECT e.id, e.registration_id, r.name, r.pairing_code
+                FROM registration_entries e
+                INNER JOIN registrations r ON r.id = e.registration_id
+                WHERE e.id = @id AND e.event_category = @cat
+                LIMIT 1;";
+
+            if (req.EntryId.HasValue)
+            {
+                await using var cmdA = new NpgsqlCommand(queryEntrySql, conn, tx);
+                cmdA.Parameters.AddWithValue("id", Convert.ToInt32(req.EntryId.Value));
+                cmdA.Parameters.AddWithValue("cat", req.EventCategory.Trim());
+                await using var rA = await cmdA.ExecuteReaderAsync();
+                if (await rA.ReadAsync())
+                    entryA = (rA.GetInt32(0), rA.GetInt32(1), rA.GetString(2), rA.GetString(3));
+            }
+
+            if (req.PartnerEntryId.HasValue)
+            {
+                await using var cmdB = new NpgsqlCommand(queryEntrySql, conn, tx);
+                cmdB.Parameters.AddWithValue("id", Convert.ToInt32(req.PartnerEntryId.Value));
+                cmdB.Parameters.AddWithValue("cat", req.EventCategory.Trim());
+                await using var rB = await cmdB.ExecuteReaderAsync();
+                if (await rB.ReadAsync())
+                    entryB = (rB.GetInt32(0), rB.GetInt32(1), rB.GetString(2), rB.GetString(3));
+            }
+
+            if (entryA.HasValue && entryB.HasValue)
+            {
+                const string updateSql = @"
+                    UPDATE registration_entries
+                    SET matched_registration_id = @partnerRegId,
+                        matched_partner_name = @partnerName,
+                        partner_code_input = COALESCE(partner_code_input, @partnerCode)
+                    WHERE id = @entryId;";
+
+                await using var uA = new NpgsqlCommand(updateSql, conn, tx);
+                uA.Parameters.AddWithValue("partnerRegId", entryB.Value.RegId);
+                uA.Parameters.AddWithValue("partnerName", entryB.Value.Name);
+                uA.Parameters.AddWithValue("partnerCode", entryB.Value.Code);
+                uA.Parameters.AddWithValue("entryId", entryA.Value.Id);
+                await uA.ExecuteNonQueryAsync();
+
+                await using var uB = new NpgsqlCommand(updateSql, conn, tx);
+                uB.Parameters.AddWithValue("partnerRegId", entryA.Value.RegId);
+                uB.Parameters.AddWithValue("partnerName", entryA.Value.Name);
+                uB.Parameters.AddWithValue("partnerCode", entryA.Value.Code);
+                uB.Parameters.AddWithValue("entryId", entryB.Value.Id);
+                await uB.ExecuteNonQueryAsync();
+            }
+            else if (entryA.HasValue && !string.IsNullOrWhiteSpace(req.PartnerCode))
+            {
+                const string updateCodeSql = @"
+                    UPDATE registration_entries
+                    SET partner_code_input = @code
+                    WHERE id = @entryId;";
+                await using var uCode = new NpgsqlCommand(updateCodeSql, conn, tx);
+                uCode.Parameters.AddWithValue("code", req.PartnerCode.Trim().ToUpperInvariant());
+                uCode.Parameters.AddWithValue("entryId", entryA.Value.Id);
+                await uCode.ExecuteNonQueryAsync();
+            }
+
+            await tx.CommitAsync();
+            return Ok(new { message = "已更新配對關係" });
+        }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync();
+            _logger.LogError(ex, "更新配對時發生錯誤");
+            return StatusCode(500, new { message = $"配對失敗：{ex.Message}" });
+        }
+    }
+
+    [HttpPost("unpair")]
+    public async Task<IActionResult> UnpairEntry([FromBody] UnpairEntryRequest? req)
+    {
+        if (req == null || !req.EntryId.HasValue)
+            return BadRequest(new { message = "請提供要解除配對的 entryId" });
+
+        await using var conn = new NpgsqlConnection(_connectionString);
+        await conn.OpenAsync();
+        await EnsureTablesExistAsync(conn);
+
+        await using var tx = await conn.BeginTransactionAsync();
+        try
+        {
+            const string findSql = @"
+                SELECT registration_id, event_category, matched_registration_id
+                FROM registration_entries
+                WHERE id = @entryId
+                LIMIT 1;";
+
+            int regId = 0;
+            string cat = req.EventCategory?.Trim() ?? "";
+            int? matchedRegId = null;
+
+            await using (var findCmd = new NpgsqlCommand(findSql, conn, tx))
+            {
+                findCmd.Parameters.AddWithValue("entryId", Convert.ToInt32(req.EntryId.Value));
+                await using var reader = await findCmd.ExecuteReaderAsync();
+                if (!await reader.ReadAsync())
+                    return NotFound(new { message = "找不到該筆報名資料" });
+
+                regId = reader.GetInt32(0);
+                if (string.IsNullOrWhiteSpace(cat) && !reader.IsDBNull(1))
+                    cat = reader.GetString(1);
+                if (!reader.IsDBNull(2))
+                    matchedRegId = reader.GetInt32(2);
+            }
+
+            const string clearSelfSql = @"
+                UPDATE registration_entries
+                SET matched_registration_id = NULL,
+                    matched_partner_name = NULL
+                WHERE id = @entryId;";
+
+            await using (var clearSelf = new NpgsqlCommand(clearSelfSql, conn, tx))
+            {
+                clearSelf.Parameters.AddWithValue("entryId", Convert.ToInt32(req.EntryId.Value));
+                await clearSelf.ExecuteNonQueryAsync();
+            }
+
+            if (matchedRegId.HasValue)
+            {
+                const string clearPartnerSql = @"
+                    UPDATE registration_entries
+                    SET matched_registration_id = NULL,
+                        matched_partner_name = NULL
+                    WHERE registration_id = @matchedRegId
+                      AND event_category = @cat
+                      AND matched_registration_id = @regId;";
+
+                await using var clearPartner = new NpgsqlCommand(clearPartnerSql, conn, tx);
+                clearPartner.Parameters.AddWithValue("matchedRegId", matchedRegId.Value);
+                clearPartner.Parameters.AddWithValue("cat", cat);
+                clearPartner.Parameters.AddWithValue("regId", regId);
+                await clearPartner.ExecuteNonQueryAsync();
+            }
+
+            await tx.CommitAsync();
+            return Ok(new { message = "已解除配對" });
+        }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync();
+            _logger.LogError(ex, "解除配對時發生錯誤");
+            return StatusCode(500, new { message = $"解除配對失敗：{ex.Message}" });
+        }
+    }
+
+    [HttpDelete("{registrationId:int}")]
+    public async Task<IActionResult> DeletePlayerRegistration(int registrationId)
+    {
+        await using var conn = new NpgsqlConnection(_connectionString);
+        await conn.OpenAsync();
+        await EnsureTablesExistAsync(conn);
+
+        await using var tx = await conn.BeginTransactionAsync();
+        try
+        {
+            const string clearOtherMatchesSql = @"
+                UPDATE registration_entries
+                SET matched_registration_id = NULL,
+                    matched_partner_name = NULL
+                WHERE matched_registration_id = @regId;";
+
+            await using (var clearCmd = new NpgsqlCommand(clearOtherMatchesSql, conn, tx))
+            {
+                clearCmd.Parameters.AddWithValue("regId", registrationId);
+                await clearCmd.ExecuteNonQueryAsync();
+            }
+
+            const string deleteRegSql = "DELETE FROM registrations WHERE id = @regId;";
+            await using var delCmd = new NpgsqlCommand(deleteRegSql, conn, tx);
+            delCmd.Parameters.AddWithValue("regId", registrationId);
+            var affected = await delCmd.ExecuteNonQueryAsync();
+
+            if (affected == 0)
+            {
+                await tx.RollbackAsync();
+                return NotFound(new { message = "找不到該位選手報名資料" });
+            }
+
+            await tx.CommitAsync();
+            return Ok(new { message = "已刪除該位選手及相關報名紀錄", registrationId });
+        }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync();
+            _logger.LogError(ex, "刪除選手資料時發生錯誤");
+            return StatusCode(500, new { message = $"刪除選手失敗：{ex.Message}" });
         }
     }
 
