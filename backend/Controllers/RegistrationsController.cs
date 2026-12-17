@@ -99,6 +99,13 @@ public class RegistrationsController : ControllerBase
         string? EventCategory
     );
 
+    public record DeleteEntryRequest(
+        long? EntryId,
+        long? RegistrationId,
+        string? EventCategory,
+        string? DisplayTeamName
+    );
+
     private static async Task EnsureTablesExistAsync(NpgsqlConnection conn)
     {
         const string createSql = @"
@@ -615,6 +622,186 @@ public class RegistrationsController : ControllerBase
             await tx.RollbackAsync();
             _logger.LogError(ex, "解除配對時發生錯誤");
             return StatusCode(500, new { message = $"解除配對失敗：{ex.Message}" });
+        }
+    }
+
+    [HttpDelete("entries/{entryId:int}")]
+    public async Task<IActionResult> DeleteRegistrationEntryById(int entryId)
+    {
+        try
+        {
+            await using var conn = new NpgsqlConnection(_connectionString);
+            await conn.OpenAsync();
+            await EnsureTablesExistAsync(conn);
+
+            await using var tx = await conn.BeginTransactionAsync();
+            try
+            {
+                const string findSql = @"
+                    SELECT registration_id, event_category, matched_registration_id
+                    FROM registration_entries
+                    WHERE id = @entryId
+                    LIMIT 1;";
+
+                int regId = 0;
+                string cat = string.Empty;
+                int? matchedRegId = null;
+
+                await using (var findCmd = new NpgsqlCommand(findSql, conn, tx))
+                {
+                    findCmd.Parameters.AddWithValue("entryId", entryId);
+                    await using var reader = await findCmd.ExecuteReaderAsync();
+                    if (!await reader.ReadAsync())
+                    {
+                        await tx.RollbackAsync();
+                        return NotFound(new { message = "找不到該筆組別報名資料" });
+                    }
+
+                    regId = reader.GetInt32(0);
+                    cat = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+                    matchedRegId = reader.IsDBNull(2) ? (int?)null : reader.GetInt32(2);
+                }
+
+                if (matchedRegId.HasValue)
+                {
+                    const string clearPartnerMatchSql = @"
+                        UPDATE registration_entries
+                        SET matched_registration_id = NULL,
+                            matched_partner_name = NULL
+                        WHERE registration_id = @matchedRegId
+                          AND event_category = @cat
+                          AND matched_registration_id = @regId;";
+
+                    await using var clearPartnerCmd = new NpgsqlCommand(clearPartnerMatchSql, conn, tx);
+                    clearPartnerCmd.Parameters.AddWithValue("matchedRegId", matchedRegId.Value);
+                    clearPartnerCmd.Parameters.AddWithValue("cat", cat);
+                    clearPartnerCmd.Parameters.AddWithValue("regId", regId);
+                    await clearPartnerCmd.ExecuteNonQueryAsync();
+                }
+
+                const string deleteEntrySql = "DELETE FROM registration_entries WHERE id = @entryId;";
+                await using var delCmd = new NpgsqlCommand(deleteEntrySql, conn, tx);
+                delCmd.Parameters.AddWithValue("entryId", entryId);
+                var affected = await delCmd.ExecuteNonQueryAsync();
+
+                if (affected == 0)
+                {
+                    await tx.RollbackAsync();
+                    return NotFound(new { message = "找不到該筆組別報名資料" });
+                }
+
+                await tx.CommitAsync();
+                return Ok(new { message = "已刪除該筆組別報名資料", entryId, eventCategory = cat });
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "刪除單筆組別報名資料時發生錯誤: {EntryId}", entryId);
+            return StatusCode(500, new { message = $"刪除組別報名失敗：{ex.Message}" });
+        }
+    }
+
+    [HttpDelete("entries")]
+    public async Task<IActionResult> DeleteRegistrationEntryByBody([FromBody] DeleteEntryRequest? req)
+    {
+        if (req == null)
+            return BadRequest(new { message = "請提供要刪除的組別報名資訊" });
+
+        if (req.EntryId.HasValue && req.EntryId.Value > 0 && req.EntryId.Value <= int.MaxValue)
+        {
+            return await DeleteRegistrationEntryById(Convert.ToInt32(req.EntryId.Value));
+        }
+
+        if (string.IsNullOrWhiteSpace(req.EventCategory) || string.IsNullOrWhiteSpace(req.DisplayTeamName))
+            return BadRequest(new { message = "缺少組別或選手／隊伍名稱，無法刪除" });
+
+        var cat = req.EventCategory.Trim();
+        var cleanName = req.DisplayTeamName.Trim();
+        var parenIdx = cleanName.IndexOfAny(new[] { '（', '(' });
+        if (parenIdx > 0)
+            cleanName = cleanName[..parenIdx].Trim();
+
+        try
+        {
+            await using var conn = new NpgsqlConnection(_connectionString);
+            await conn.OpenAsync();
+            await EnsureTablesExistAsync(conn);
+
+            await using var tx = await conn.BeginTransactionAsync();
+            try
+            {
+                const string findByNameSql = @"
+                    SELECT e.id, e.registration_id, e.matched_registration_id
+                    FROM registration_entries e
+                    INNER JOIN registrations r ON r.id = e.registration_id
+                    WHERE e.event_category = @cat
+                      AND LOWER(TRIM(r.name)) = LOWER(TRIM(@name))
+                    ORDER BY e.id ASC
+                    LIMIT 1;";
+
+                int targetEntryId = 0;
+                int regId = 0;
+                int? matchedRegId = null;
+
+                await using (var findCmd = new NpgsqlCommand(findByNameSql, conn, tx))
+                {
+                    findCmd.Parameters.AddWithValue("cat", cat);
+                    findCmd.Parameters.AddWithValue("name", cleanName);
+                    await using var reader = await findCmd.ExecuteReaderAsync();
+                    if (await reader.ReadAsync())
+                    {
+                        targetEntryId = reader.GetInt32(0);
+                        regId = reader.GetInt32(1);
+                        matchedRegId = reader.IsDBNull(2) ? (int?)null : reader.GetInt32(2);
+                    }
+                }
+
+                if (targetEntryId == 0)
+                {
+                    await tx.RollbackAsync();
+                    return NotFound(new { message = "找不到符合的組別報名資料" });
+                }
+
+                if (matchedRegId.HasValue)
+                {
+                    const string clearPartnerMatchSql = @"
+                        UPDATE registration_entries
+                        SET matched_registration_id = NULL,
+                            matched_partner_name = NULL
+                        WHERE registration_id = @matchedRegId
+                          AND event_category = @cat
+                          AND matched_registration_id = @regId;";
+
+                    await using var clearPartnerCmd = new NpgsqlCommand(clearPartnerMatchSql, conn, tx);
+                    clearPartnerCmd.Parameters.AddWithValue("matchedRegId", matchedRegId.Value);
+                    clearPartnerCmd.Parameters.AddWithValue("cat", cat);
+                    clearPartnerCmd.Parameters.AddWithValue("regId", regId);
+                    await clearPartnerCmd.ExecuteNonQueryAsync();
+                }
+
+                const string deleteEntrySql = "DELETE FROM registration_entries WHERE id = @entryId;";
+                await using var delCmd = new NpgsqlCommand(deleteEntrySql, conn, tx);
+                delCmd.Parameters.AddWithValue("entryId", targetEntryId);
+                await delCmd.ExecuteNonQueryAsync();
+
+                await tx.CommitAsync();
+                return Ok(new { message = "已刪除該筆組別報名資料", entryId = targetEntryId, eventCategory = cat });
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "依名稱刪除組別報名資料時發生錯誤");
+            return StatusCode(500, new { message = $"刪除組別報名失敗：{ex.Message}" });
         }
     }
 

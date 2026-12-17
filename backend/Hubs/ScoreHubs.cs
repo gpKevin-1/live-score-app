@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.SignalR;
 using Npgsql;
+using System;
 using System.Collections.Concurrent;
+using System.Threading.Tasks;
 
 namespace ScoreBoard.Api.Hubs
 {
@@ -19,6 +21,8 @@ namespace ScoreBoard.Api.Hubs
         public string Status { get; set; } = "準備中";
         public int ElapsedSeconds { get; set; } = 0;
         public string EventCategory { get; set; } = "";
+        public string RefereeName { get; set; } = "";
+        public bool IsSwapped { get; set; } = false;
         public bool IsReadyForReferee { get; set; } = false;
     }
 
@@ -26,10 +30,24 @@ namespace ScoreBoard.Api.Hubs
     {
         private static readonly ConcurrentDictionary<string, MatchState> _courts = new();
         private readonly NpgsqlDataSource? _dataSource;
+        private static volatile bool _schemaEnsured = false;
 
         public ScoreHub(NpgsqlDataSource? dataSource = null)
         {
             _dataSource = dataSource;
+        }
+
+        private async Task EnsureMatchColumnsAsync(NpgsqlConnection conn)
+        {
+            if (_schemaEnsured) return;
+
+            const string alterSql = @"
+                ALTER TABLE matches ADD COLUMN IF NOT EXISTS referee_name TEXT NOT NULL DEFAULT '';
+                ALTER TABLE matches ADD COLUMN IF NOT EXISTS is_swapped BOOLEAN NOT NULL DEFAULT FALSE;";
+
+            await using var cmd = new NpgsqlCommand(alterSql, conn);
+            await cmd.ExecuteNonQueryAsync();
+            _schemaEnsured = true;
         }
 
         public async Task JoinCourt(string courtId)
@@ -54,10 +72,13 @@ namespace ScoreBoard.Api.Hubs
                 try
                 {
                     await using var conn = await _dataSource.OpenConnectionAsync();
+                    await EnsureMatchColumnsAsync(conn);
+
                     const string selectSql = @"
                         SELECT court_id, match_id, team_a_score, team_b_score,
                                team_a_sets, team_b_sets, current_set, serving_team,
-                               team_a_name, team_b_name, status, elapsed_seconds
+                               team_a_name, team_b_name, status, elapsed_seconds,
+                               referee_name, is_swapped
                         FROM matches
                         WHERE court_id = @court_id
                         ORDER BY updated_at DESC
@@ -83,6 +104,8 @@ namespace ScoreBoard.Api.Hubs
                             TeamBName = reader.IsDBNull(9) ? "" : reader.GetString(9),
                             Status = reader.IsDBNull(10) ? "準備中" : reader.GetString(10),
                             ElapsedSeconds = reader.GetInt32(11),
+                            RefereeName = reader.IsDBNull(12) ? "" : reader.GetString(12),
+                            IsSwapped = !reader.IsDBNull(13) && reader.GetBoolean(13),
                             IsReadyForReferee = false
                         };
 
@@ -101,7 +124,9 @@ namespace ScoreBoard.Api.Hubs
                 CourtId = courtId,
                 MatchId = courtId == "court_1" ? "match_01" : courtId == "court_2" ? "match_02" : "match_03",
                 TeamAName = "",
-                TeamBName = ""
+                TeamBName = "",
+                RefereeName = "",
+                IsSwapped = false
             };
 
             _courts[courtId] = defaultState;
@@ -113,6 +138,7 @@ namespace ScoreBoard.Api.Hubs
         {
             if (string.IsNullOrWhiteSpace(state.CourtId) || string.IsNullOrWhiteSpace(state.MatchId)) return;
 
+            state.RefereeName = (state.RefereeName ?? "").Trim();
             _courts[state.CourtId] = state;
             await SaveToNeonAsync(state);
 
@@ -127,16 +153,20 @@ namespace ScoreBoard.Api.Hubs
             try
             {
                 await using var conn = await _dataSource.OpenConnectionAsync();
+                await EnsureMatchColumnsAsync(conn);
+
                 const string upsertSql = @"
                     INSERT INTO matches (
                         match_id, court_id, team_a_score, team_b_score,
                         team_a_sets, team_b_sets, current_set, serving_team,
-                        team_a_name, team_b_name, status, elapsed_seconds, updated_at
+                        team_a_name, team_b_name, status, elapsed_seconds,
+                        referee_name, is_swapped, updated_at
                     )
                     VALUES (
                         @match_id, @court_id, @team_a_score, @team_b_score,
                         @team_a_sets, @team_b_sets, @current_set, @serving_team,
-                        @team_a_name, @team_b_name, @status, @elapsed_seconds, CURRENT_TIMESTAMP
+                        @team_a_name, @team_b_name, @status, @elapsed_seconds,
+                        @referee_name, @is_swapped, CURRENT_TIMESTAMP
                     )
                     ON CONFLICT (match_id) DO UPDATE SET
                         court_id = EXCLUDED.court_id,
@@ -150,6 +180,8 @@ namespace ScoreBoard.Api.Hubs
                         team_b_name = EXCLUDED.team_b_name,
                         status = EXCLUDED.status,
                         elapsed_seconds = EXCLUDED.elapsed_seconds,
+                        referee_name = EXCLUDED.referee_name,
+                        is_swapped = EXCLUDED.is_swapped,
                         updated_at = CURRENT_TIMESTAMP;";
 
                 await using var cmd = new NpgsqlCommand(upsertSql, conn);
@@ -165,6 +197,8 @@ namespace ScoreBoard.Api.Hubs
                 cmd.Parameters.AddWithValue("team_b_name", state.TeamBName ?? "");
                 cmd.Parameters.AddWithValue("status", string.IsNullOrWhiteSpace(state.Status) ? "準備中" : state.Status);
                 cmd.Parameters.AddWithValue("elapsed_seconds", state.ElapsedSeconds);
+                cmd.Parameters.AddWithValue("referee_name", state.RefereeName ?? "");
+                cmd.Parameters.AddWithValue("is_swapped", state.IsSwapped);
 
                 await cmd.ExecuteNonQueryAsync();
             }

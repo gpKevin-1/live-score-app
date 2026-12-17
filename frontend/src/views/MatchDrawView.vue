@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import * as XLSX from 'xlsx'
 import ScheduleTimetableModal from '../components/ScheduleTimetableModal.vue'
 
 const router = useRouter()
@@ -62,6 +63,15 @@ const toPositiveIntOrNull = (val) => {
       return Number.isSafeInteger(num) && num > 0 ? num : null
 }
 
+const isSinglesCategory = (cat) => {
+      const s = String(cat || '').trim()
+      return s === '男子單打' || s === '女子單打' || s.includes('單打')
+}
+
+const isCurrentModalSingles = computed(() => {
+      return isSinglesCategory(modalActiveCategory.value)
+})
+
 const currentConfig = computed(() => {
       return drawConfigsByCategory.value[selectedCategory.value] || null
 })
@@ -76,7 +86,6 @@ const normalizeGender = (val) => {
 
 const normalizePlayerNameKey = (name) => String(name || '').trim().toLowerCase()
 
-// 直接撈取 registrations 主表資料，取得正確的 gender、skill_level 與已報組別 entries
 const fetchRegistrationsRoster = async () => {
       const endpoints = [
         `${apiBaseUrl}/api/registrations`,
@@ -101,7 +110,6 @@ const fetchRegistrationsRoster = async () => {
       }
 }
 
-// 建立「選手姓名 -> 資料庫真實性別、級數、配對碼與已報組別」對照表
 const registrationProfileByName = computed(() => {
       const map = new Map()
 
@@ -140,7 +148,6 @@ const registrationProfileByName = computed(() => {
       return map
 })
 
-// 撈取 match_log 歷史紀錄，供預賽循環與複賽對戰、圖表顯示分數與存取紀錄
 const fetchMatchHistory = async () => {
       try {
         const res = await fetch(`${apiBaseUrl}/api/matches/history`)
@@ -159,7 +166,6 @@ const isKnockoutRoundLabel = (roundText) => {
       return r.includes('複賽') || r.includes('決賽') || r.includes('準決賽')
 }
 
-// 依組別、階段（'prelim' | 'playoff'）與對戰組合找出對應的完賽紀錄（最新一筆在前）
 const findStageRecordForMatch = (matchItem, stageMode = 'auto') => {
       const a = normalizeTeamKey(matchItem?.teamA)
       const b = normalizeTeamKey(matchItem?.teamB)
@@ -202,7 +208,6 @@ const findStageRecordForMatch = (matchItem, stageMode = 'auto') => {
       return null
 }
 
-// 只看分數（不顯示局數）
 const formatPointsOnly = (record, compact = false) => {
       if (!record) return ''
       const pA = Number(record.scoreA ?? 0)
@@ -210,7 +215,6 @@ const formatPointsOnly = (record, compact = false) => {
       return compact ? `${pA}:${pB}` : `${pA} : ${pB}`
 }
 
-// 依預賽完賽紀錄計算各組隊伍名次，供複賽籤位帶出實際出線隊伍
 const poolStandingsById = computed(() => {
       const cfg = currentConfig.value
       const map = {}
@@ -294,7 +298,6 @@ const resolveActualTeamNameForSlot = (slot) => {
       return slot.label
 }
 
-// 依兩隊名稱在預賽循環圖連線中找對應分數
 const findEdgeScoreLabel = (poolId, poolName, teamA, teamB) => {
       const cfg = currentConfig.value
       const matches = Array.isArray(cfg?.matches) ? cfg.matches : []
@@ -382,6 +385,7 @@ const getEntryKey = (entry, idx = 0) => {
 
 const isEntryUnpaired = (entry) => {
       if (!entry) return false
+      if (isSinglesCategory(entry.eventCategory)) return false
       if (entry.isPaired === false || entry.hasPartner === false || entry.unpaired === true) {
         return true
       }
@@ -398,6 +402,9 @@ const isEntryUnpaired = (entry) => {
 }
 
 const getPairingStatusTone = (entry) => {
+      if (isSinglesCategory(entry?.eventCategory)) {
+        return { code: 'singles', label: '單打已報名' }
+      }
       if (!isEntryUnpaired(entry)) {
         return { code: 'paired', label: '已配對' }
       }
@@ -412,10 +419,12 @@ const modalEntriesInCategory = computed(() => {
 })
 
 const modalPairedEntries = computed(() => {
+      if (isCurrentModalSingles.value) return []
       return modalEntriesInCategory.value.filter(e => !isEntryUnpaired(e))
 })
 
 const modalUnpairedEntries = computed(() => {
+      if (isCurrentModalSingles.value) return []
       return modalEntriesInCategory.value.filter(e => isEntryUnpaired(e))
 })
 
@@ -568,8 +577,169 @@ const unregisteredForModalCategory = computed(() => {
 })
 
 const unpairedCountInSelectedCategory = computed(() => {
+      if (isSinglesCategory(selectedCategory.value)) return 0
       return entriesInCategory.value.filter(e => isEntryUnpaired(e)).length
 })
+
+// Excel 分頁名稱合法化（Excel 限制最長 31 字元且不可包含 \ / ? * : [ ]）
+const sanitizeSheetName = (rawName, fallback = 'Sheet') => {
+      const cleaned = String(rawName || fallback)
+        .replace(/[\\/?*[\]:]/g, '_')
+        .trim()
+      return (cleaned || fallback).slice(0, 31)
+}
+
+// 產出包含「報名人員總表（男女排序）」與各組別分頁的 Excel (.xlsx)
+const exportRegistrationsExcel = () => {
+    modalFeedback.value = { type: '', text: '' }
+
+    const allPlayers = allPlayersSummary.value
+    if (allPlayers.length === 0 && registeredEntries.value.length === 0) {
+        modalFeedback.value = { type: 'error', text: '目前沒有可匯出的報名名單資料。' }
+        return
+    }
+
+    try {
+        const wb = XLSX.utils.book_new()
+
+        // 依性別排序：男 -> 女 -> 其他/未標示（同性別維持原本名單順序）
+        const genderRank = (g) => {
+            const norm = normalizeGender(g)
+            if (norm === '男') return 1
+            if (norm === '女') return 2
+            return 3
+        }
+
+        const sortedPlayers = [...allPlayers].sort((a, b) => {
+            const rankDiff = genderRank(a.gender) - genderRank(b.gender)
+            if (rankDiff !== 0) return rankDiff
+            return 0
+        })
+
+        // 1. 建立「報名人員總表」（對齊目前修改後的欄位與統計列格式）
+        const totalRows = sortedPlayers.map((pl, idx) => {
+            const g = normalizeGender(pl.gender)
+            return {
+                '編號': idx + 1,
+                '選手姓名': pl.name,
+                '性別': g || '未標示',
+                '羽球級數': pl.skillLevel !== '未標示' ? pl.skillLevel : '',
+                '報名組別數': pl.categoriesList.length,
+                '參加組別': pl.categoriesList.length > 0 ? pl.categoriesList.join('、') : '尚無組別'
+            }
+        })
+
+        // 加上空白列與男女合計列
+        totalRows.push({})
+        totalRows.push({
+            '編號': '統計',
+            '選手姓名': `總報名人數：${sortedPlayers.length} 人`,
+            '性別': `男 ${malePlayersCount.value} / 女 ${femalePlayersCount.value}`,
+            '羽球級數': '',
+            '報名組別數': '',
+            '參加組別': ''
+        })
+
+        const summarySheet = XLSX.utils.json_to_sheet(totalRows)
+        summarySheet['!cols'] = [
+            { wch: 9 },
+            { wch: 17 },
+            { wch: 20 },
+            { wch: 13 },
+            { wch: 13 },
+            { wch: 37 }
+        ]
+        XLSX.utils.book_append_sheet(wb, summarySheet, sanitizeSheetName('報名人員總表'))
+
+        // 2. 為每個組別建立獨立分頁
+        const usedSheetNames = new Set([sanitizeSheetName('報名人員總表')])
+
+        categories.value.forEach((cat) => {
+            const catEntries = registeredEntries.value.filter(e => (e.eventCategory || '').trim() === cat)
+            const isSingle = isSinglesCategory(cat)
+
+            const catRows = catEntries.length > 0
+                ? catEntries.map((item, idx) => {
+                    const statusInfo = getPairingStatusTone(item)
+                    const g = resolveEntryGender(item)
+                    const baseRow = {
+                        '序號': idx + 1,
+                        '組別': cat,
+                        '參賽名稱 / 組合': item.displayTeamName || ''
+                    }
+                    if (isSingle) {
+                        baseRow['性別'] = g || '未標示'
+                    }
+                    baseRow['配對狀態'] = statusInfo.label
+                    baseRow['級數'] = item.skillLevel || ''
+                    return baseRow
+                })
+                : (() => {
+                    const emptyRow = {
+                        '序號': '-',
+                        '組別': cat,
+                        '參賽名稱 / 組合': '目前尚無報名資料'
+                    }
+                    if (isSingle) {
+                        emptyRow['性別'] = ''
+                    }
+                    emptyRow['配對狀態'] = ''
+                    emptyRow['級數'] = ''
+                    return [emptyRow]
+                })()
+
+            const catSheet = XLSX.utils.json_to_sheet(catRows)
+            catSheet['!cols'] = isSingle
+                ? [
+                    { wch: 8 },
+                    { wch: 14 },
+                    { wch: 24 },
+                    { wch: 10 },
+                    { wch: 14 },
+                    { wch: 10 }
+                ]
+                : [
+                    { wch: 8 },
+                    { wch: 14 },
+                    { wch: 28 },
+                    { wch: 14 },
+                    { wch: 10 }
+                ]
+
+            let baseSheetName = sanitizeSheetName(cat, '組別')
+            let uniqueSheetName = baseSheetName
+            let suffix = 2
+            while (usedSheetNames.has(uniqueSheetName)) {
+                uniqueSheetName = sanitizeSheetName(`${baseSheetName}_${suffix}`, '組別')
+                suffix++
+            }
+            usedSheetNames.add(uniqueSheetName)
+            XLSX.utils.book_append_sheet(wb, catSheet, uniqueSheetName)
+        })
+
+        const now = new Date()
+        const dateStamp = [
+            now.getFullYear(),
+            String(now.getMonth() + 1).padStart(2, '0'),
+            String(now.getDate()).padStart(2, '0')
+        ].join('')
+
+        const fileName = `報名總名單_${dateStamp}.xlsx`
+        XLSX.writeFile(wb, fileName)
+
+        modalFeedback.value = {
+            type: 'success',
+            text: `已匯出「${fileName}」（含報名人員總表【男女排序】及 ${categories.value.length} 個組別分頁）。`
+        }
+        statusMessage.value = `📊 已匯出 Excel 總名單：${fileName}`
+    } catch (err) {
+        console.error('匯出 Excel 失敗:', err)
+        modalFeedback.value = {
+            type: 'error',
+            text: `匯出 Excel 失敗：${err?.message || '請確認是否已安裝 xlsx 套件'}`
+        }
+    }
+}
 
 const openRosterModal = (prefillCategory = null) => {
       const targetCat = prefillCategory || selectedCategory.value || '男子雙打'
@@ -611,7 +781,6 @@ watch(modalActiveCategory, (cat) => {
       }
 })
 
-// 直接用下拉選單選好搭檔後一鍵配對
 const pairWithSelectedPartner = async (srcEntry, srcIdx) => {
       modalFeedback.value = { type: '', text: '' }
       const srcKey = getEntryKey(srcEntry, srcIdx)
@@ -694,7 +863,6 @@ const pairWithSelectedPartner = async (srcEntry, srcIdx) => {
       }
 }
 
-// 拆組：解除已配對組合，讓雙方回到未配對狀態
 const unpairTeamEntry = async (entry, idx) => {
       modalFeedback.value = { type: '', text: '' }
       const label = entry?.displayTeamName || '此組合'
@@ -763,28 +931,34 @@ const unpairTeamEntry = async (entry, idx) => {
       }
 }
 
-// 刪除組合 / 單筆組別報名（於未配對區使用）
 const deleteTeamOrEntry = async (entry, idx) => {
       modalFeedback.value = { type: '', text: '' }
-      const label = entry?.displayTeamName || '此筆組合/報名'
+      const label = entry?.displayTeamName || '此筆報名'
       const cat = entry?.eventCategory || modalActiveCategory.value
+      const singlesMode = isSinglesCategory(cat)
+      const actionLabel = singlesMode ? '刪除' : '刪組合'
 
-      if (!confirm(`確定要刪除「${cat}」中的「${label}」嗎？此動作會移除該筆組別報名資料。`)) {
+      const confirmText = singlesMode
+        ? `確定要刪除「${cat}」中的「${label}」嗎？此動作會移除該選手在此單打組別的報名資料。`
+        : `確定要刪除「${cat}」中的「${label}」嗎？此動作會移除該筆組別報名資料。`
+
+      if (!confirm(confirmText)) {
         return
       }
 
       isActionSubmitting.value = true
       try {
         const entryId = toPositiveIntOrNull(entry?.entryId)
+        const regId = toPositiveIntOrNull(entry?.registrationId)
         const candidateRequests = []
 
         if (entryId !== null) {
           candidateRequests.push({
-            url: `${apiBaseUrl}/api/matches/registrations/${entryId}`,
+            url: `${apiBaseUrl}/api/registrations/entries/${entryId}`,
             options: { method: 'DELETE' }
           })
           candidateRequests.push({
-            url: `${apiBaseUrl}/api/registrations/entries/${entryId}`,
+            url: `${apiBaseUrl}/api/matches/registrations/${entryId}`,
             options: { method: 'DELETE' }
           })
         }
@@ -796,6 +970,7 @@ const deleteTeamOrEntry = async (entry, idx) => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               entryId,
+              registrationId: regId,
               eventCategory: cat,
               displayTeamName: label
             })
@@ -827,8 +1002,8 @@ const deleteTeamOrEntry = async (entry, idx) => {
           const nextTargets = { ...quickPairTargets.value }
           delete nextTargets[key]
           quickPairTargets.value = nextTargets
-          modalFeedback.value = { type: 'success', text: `已刪除組合／報名：${label}` }
-          statusMessage.value = `🗑️ 已刪除「${cat}」組合／報名：${label}`
+          modalFeedback.value = { type: 'success', text: `已${actionLabel}：${label}（${cat}）` }
+          statusMessage.value = `🗑️ 已${actionLabel}「${cat}」：${label}`
           return
         }
 
@@ -847,13 +1022,12 @@ const deleteTeamOrEntry = async (entry, idx) => {
         }
         statusMessage.value = `🗑️ 已從目前畫面移除「${label}」`
       } catch (err) {
-        modalFeedback.value = { type: 'error', text: `刪除組合失敗：${err.message || '請稍後再試'}` }
+        modalFeedback.value = { type: 'error', text: `刪除失敗：${err.message || '請稍後再試'}` }
       } finally {
         isActionSubmitting.value = false
       }
 }
 
-// 刪除人員名單（填錯整個人員資料時使用，連帶移除該人員與其組別/配對）
 const deletePlayerFromRoster = async (player) => {
       modalFeedback.value = { type: '', text: '' }
       const pName = player?.name || '此選手'
@@ -1082,6 +1256,75 @@ const maxSelectableSeeds = computed(() => {
       return Math.max(0, totalAdvancingFromPools.value - 2)
 })
 
+const buildStaggeredRankOrder = (optionsList) => {
+      if (!Array.isArray(optionsList) || optionsList.length <= 1) {
+        return [...(optionsList || [])]
+      }
+
+      const byRank = new Map()
+      for (const item of optionsList) {
+        const r = Number(item.rank) || 1
+        if (!byRank.has(r)) byRank.set(r, [])
+        byRank.get(r).push(item)
+      }
+
+      const ranks = Array.from(byRank.keys()).sort((a, b) => a - b)
+      const firstPlacePool = [...(byRank.get(1) || [])]
+      const secondPlacePool = [...(byRank.get(2) || [])]
+      const otherPlacePool = ranks
+        .filter(r => r > 2)
+        .flatMap(r => byRank.get(r) || [])
+
+      const staggeredSeconds = []
+      if (secondPlacePool.length === 1) {
+        staggeredSeconds.push(secondPlacePool[0])
+      } else if (secondPlacePool.length === 2) {
+        staggeredSeconds.push(secondPlacePool[1], secondPlacePool[0])
+      } else if (secondPlacePool.length > 2) {
+        const shift = 1
+        for (let i = 0; i < secondPlacePool.length; i++) {
+          staggeredSeconds.push(secondPlacePool[(i + shift) % secondPlacePool.length])
+        }
+      }
+
+      const interleaved = []
+      const maxPairs = Math.max(firstPlacePool.length, staggeredSeconds.length)
+
+      for (let i = 0; i < maxPairs; i++) {
+        const firstItem = firstPlacePool[i]
+        if (firstItem) {
+          let secondIdx = staggeredSeconds.findIndex(s => s && s.poolId !== firstItem.poolId)
+          if (secondIdx === -1) {
+            secondIdx = staggeredSeconds.findIndex(s => Boolean(s))
+          }
+          const pairedSecond = secondIdx >= 0 ? staggeredSeconds.splice(secondIdx, 1)[0] : null
+
+          interleaved.push(firstItem)
+          if (pairedSecond) {
+            interleaved.push(pairedSecond)
+          }
+        } else if (staggeredSeconds.length > 0) {
+          interleaved.push(staggeredSeconds.shift())
+        }
+      }
+
+      const remaining = [...staggeredSeconds.filter(Boolean), ...otherPlacePool]
+      const combined = [...interleaved, ...remaining]
+
+      for (let i = 0; i < combined.length - 1; i += 2) {
+        const a = combined[i]
+        const b = combined[i + 1]
+        if (a && b && a.poolId === b.poolId) {
+          const swapIdx = combined.findIndex((cand, idx) => idx > i + 1 && cand.poolId !== a.poolId)
+          if (swapIdx > i + 1) {
+            ;[combined[i + 1], combined[swapIdx]] = [combined[swapIdx], combined[i + 1]]
+          }
+        }
+      }
+
+      return combined
+}
+
 const resolveSeedAndChallengerSlots = (
       optionsList,
       seedCountVal,
@@ -1105,7 +1348,8 @@ const resolveSeedAndChallengerSlots = (
             chosenSeedKeys = [...validSaved, ...remainingPool.slice(0, safeSeedCount - validSaved.length)]
           }
         } else {
-          chosenSeedKeys = allKeys.slice(0, safeSeedCount)
+          const staggeredAll = buildStaggeredRankOrder(optionsList)
+          chosenSeedKeys = staggeredAll.slice(0, safeSeedCount).map(o => o.key)
         }
       }
 
@@ -1121,6 +1365,7 @@ const resolveSeedAndChallengerSlots = (
 
       const remainingOptions = optionsList.filter(o => !seedSet.has(o.key))
       let orderedChallengers = []
+
       if (mode === 'random_draw') {
         const remByKey = new Map(remainingOptions.map(o => [o.key, o]))
         for (const k of savedChallengerOrderKeys) {
@@ -1133,7 +1378,7 @@ const resolveSeedAndChallengerSlots = (
           orderedChallengers.push(...shuffleArray(Array.from(remByKey.values())))
         }
       } else {
-        orderedChallengers = [...remainingOptions]
+        orderedChallengers = buildStaggeredRankOrder(remainingOptions)
       }
 
       const challengerBranchIndex = seedSlots.length + 1
@@ -1671,7 +1916,9 @@ const buildPlayoffBracketAndMatches = (
           branchCount: resolved.branchCount,
           seedCount: resolved.seedSlots.length,
           seedSummary,
-          placementModeLabel: mode === 'random_draw' ? '抽籤決定種子與位置' : '依分組名次',
+          placementModeLabel: mode === 'random_draw'
+            ? '抽籤決定種子與位置'
+            : '各組第1名錯開 · 對別組第2名',
           slotCount: resolved.seedSlots.length + resolved.challengerSlots.length,
           svgWidth,
           svgHeight,
@@ -1844,6 +2091,37 @@ const persistCategoryDrawToDb = async (categoryConfig) => {
       }
 }
 
+const persistOnlyPrelimToDb = async (categoryConfig) => {
+      isSavingDraw.value = true
+      try {
+        const res = await fetch(`${apiBaseUrl}/api/matches/draw-configs`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            eventCategory: categoryConfig.eventCategory,
+            poolCount: categoryConfig.poolCount,
+            roundMode: categoryConfig.roundMode,
+            roundLabel: categoryConfig.roundLabel,
+            isPlayoff: false,
+            playoffConfig: categoryConfig.playoffConfig || null,
+            pools: categoryConfig.pools || [],
+            matches: categoryConfig.matches || []
+          })
+        })
+        if (!res.ok) {
+          const errBody = await res.text()
+          throw new Error(errBody || `HTTP ${res.status}`)
+        }
+        const result = await res.json()
+        return { ok: true, updatedAt: result.updatedAt || categoryConfig.updatedAt }
+      } catch (err) {
+        console.error('儲存預賽抽籤設定到資料庫失敗:', err)
+        return { ok: false, error: err.message }
+      } finally {
+        isSavingDraw.value = false
+      }
+}
+
 const persistOnlyPlayoffToDb = async (categoryName, playoffMatches, categoryConfig) => {
       isSavingDraw.value = true
       try {
@@ -1946,17 +2224,8 @@ const buildRoundRobinMatches = (pools, category, roundText, mode) => {
       return matches
 }
 
-const runRandomDrawAndGenerate = async () => {
-      const teams = entriesInCategory.value
-      if (teams.length < 2) {
-        alert(`「${selectedCategory.value}」目前報名隊伍不足 2 組，無法抽籤產生對戰。`)
-        return
-      }
-
-      const validPoolCount = Math.max(1, Math.min(Number(poolCount.value) || 1, teams.length))
-      poolCount.value = validPoolCount
-      poolAdvanceMap.value = ensurePoolAdvanceDefaults(validPoolCount, poolAdvanceMap.value)
-
+const generateShuffledPools = (teams, count) => {
+      const validPoolCount = Math.max(1, Math.min(Number(count) || 1, teams.length))
       const shuffled = shuffleArray(teams)
       const pools = Array.from({ length: validPoolCount }, (_, idx) => ({
         poolId: `pool_${idx + 1}`,
@@ -1969,9 +2238,92 @@ const runRandomDrawAndGenerate = async () => {
         pools[targetIdx].teams.push(team)
       })
 
+      return { validPoolCount, pools }
+}
+
+// 1. 只抽預賽
+const runOnlyPrelimDraw = async () => {
+      const cat = selectedCategory.value
+      const teams = entriesInCategory.value
+      if (teams.length < 2) {
+        alert(`「${cat}」目前報名隊伍不足 2 組，無法抽籤產生預賽對戰。`)
+        return
+      }
+
+      const { validPoolCount, pools } = generateShuffledPools(teams, poolCount.value)
+      poolCount.value = validPoolCount
+      poolAdvanceMap.value = ensurePoolAdvanceDefaults(validPoolCount, poolAdvanceMap.value)
+
       const matches = buildRoundRobinMatches(
         pools,
-        selectedCategory.value,
+        cat,
+        roundLabel.value || '預賽 / 小組賽',
+        roundMode.value
+      )
+
+      const existing = drawConfigsByCategory.value[cat] || {}
+      const safeSeeds = Math.max(0, Math.min(maxSelectableSeeds.value, Number(playoffSeedCount.value) || 0))
+      const playoffConfig = buildPlayoffConfigPayload(drawnSeedKeys.value, drawnSlotOrderKeys.value)
+
+      const updatedPlayoffMatches = Array.isArray(existing.playoffMatches) && existing.playoffMatches.length > 0
+        ? buildPlayoffBracketAndMatches(
+            cat,
+            qualifierSlotOptions.value,
+            safeSeeds,
+            drawnSeedKeys.value,
+            drawnSlotOrderKeys.value,
+            playoffPlacementMode.value,
+            existing.playoffMatches
+          ).matches
+        : []
+
+      const newConfig = {
+        ...existing,
+        eventCategory: cat,
+        poolCount: validPoolCount,
+        roundMode: roundMode.value,
+        roundLabel: roundLabel.value || '預賽 / 小組賽',
+        pools,
+        matches,
+        playoffConfig,
+        playoffMatches: updatedPlayoffMatches,
+        updatedAt: new Date().toLocaleString('zh-TW', { hour12: false })
+      }
+
+      drawConfigsByCategory.value = {
+        ...drawConfigsByCategory.value,
+        [cat]: newConfig
+      }
+      saveLocalConfigs(drawConfigsByCategory.value)
+
+      const dbRes = await persistOnlyPrelimToDb(newConfig)
+      if (dbRes.ok) {
+        if (dbRes.updatedAt) {
+          drawConfigsByCategory.value[cat].updatedAt = dbRes.updatedAt
+          saveLocalConfigs(drawConfigsByCategory.value)
+        }
+        statusMessage.value = `✅ 已「只抽預賽」完成「${cat}」${validPoolCount} 組抽籤（預賽 ${matches.length} 場）並存入資料庫。`
+      } else {
+        statusMessage.value = `⚠️ 已「只抽預賽」完成「${cat}」並存於本機，但寫入資料庫失敗：${dbRes.error}`
+      }
+}
+
+// 2. 抽預賽＋複賽
+const runPrelimAndPlayoffDraw = async () => {
+      const cat = selectedCategory.value
+      const teams = entriesInCategory.value
+      if (teams.length < 2) {
+        alert(`「${cat}」目前報名隊伍不足 2 組，無法抽籤產生對戰。`)
+        return
+      }
+
+      const { validPoolCount, pools } = generateShuffledPools(teams, poolCount.value)
+      poolCount.value = validPoolCount
+      poolAdvanceMap.value = ensurePoolAdvanceDefaults(validPoolCount, poolAdvanceMap.value)
+
+      const matches = buildRoundRobinMatches(
+        pools,
+        cat,
         roundLabel.value || '預賽 / 小組賽',
         roundMode.value
       )
@@ -1989,7 +2341,7 @@ const runRandomDrawAndGenerate = async () => {
 
       const playoffConfig = buildPlayoffConfigPayload(freshSeedKeys, freshChallengerKeys)
       const playoffMatches = buildPlayoffBracketAndMatches(
-        selectedCategory.value,
+        cat,
         qualifierSlotOptions.value,
         safeSeeds,
         freshSeedKeys,
@@ -1998,7 +2350,7 @@ const runRandomDrawAndGenerate = async () => {
       ).matches
 
       const newConfig = {
-        eventCategory: selectedCategory.value,
+        eventCategory: cat,
         poolCount: validPoolCount,
         roundMode: roundMode.value,
         roundLabel: roundLabel.value || '預賽 / 小組賽',
@@ -2011,23 +2363,24 @@ const runRandomDrawAndGenerate = async () => {
 
       drawConfigsByCategory.value = {
         ...drawConfigsByCategory.value,
-        [selectedCategory.value]: newConfig
+        [cat]: newConfig
       }
       saveLocalConfigs(drawConfigsByCategory.value)
 
       const dbRes = await persistCategoryDrawToDb(newConfig)
       if (dbRes.ok) {
         if (dbRes.updatedAt) {
-          drawConfigsByCategory.value[selectedCategory.value].updatedAt = dbRes.updatedAt
+          drawConfigsByCategory.value[cat].updatedAt = dbRes.updatedAt
           saveLocalConfigs(drawConfigsByCategory.value)
         }
-        statusMessage.value = `✅ 已完成「${selectedCategory.value}」${validPoolCount} 組抽籤（預賽 ${matches.length} 場、複賽 ${playoffMatches.length} 場）並已存入資料庫。`
+        statusMessage.value = `✅ 已完成「${cat}」抽預賽＋複賽（${validPoolCount} 組、預賽 ${matches.length} 場、複賽 ${playoffMatches.length} 場）並存入資料庫。`
       } else {
-        statusMessage.value = `⚠️ 已完成「${selectedCategory.value}」抽籤並存於本機，但寫入資料庫失敗：${dbRes.error}`
+        statusMessage.value = `⚠️ 已完成「${cat}」抽預賽＋複賽並存於本機，但寫入資料庫失敗：${dbRes.error}`
       }
 }
 
-const generateOnlyPlayoffMatches = async (forceRedrawSlots = false) => {
+// 3. 只抽複賽
+const runOnlyPlayoffDraw = async () => {
       const cat = selectedCategory.value
       const existing = drawConfigsByCategory.value[cat] || {
         eventCategory: cat,
@@ -2039,22 +2392,13 @@ const generateOnlyPlayoffMatches = async (forceRedrawSlots = false) => {
       }
 
       const safeSeeds = Math.max(0, Math.min(maxSelectableSeeds.value, Number(playoffSeedCount.value) || 0))
-      let nextSeedKeys = [...drawnSeedKeys.value]
-      let nextChallengerKeys = [...drawnSlotOrderKeys.value]
+      let nextSeedKeys = []
+      let nextChallengerKeys = []
 
       if (playoffPlacementMode.value === 'random_draw') {
-        if (forceRedrawSlots || nextSeedKeys.length !== safeSeeds) {
-          const shuffledAll = shuffleArray(qualifierSlotOptions.value.map(o => o.key))
-          nextSeedKeys = shuffledAll.slice(0, safeSeeds)
-          nextChallengerKeys = shuffledAll.slice(safeSeeds)
-        } else {
-          nextChallengerKeys = shuffleArray(
-            qualifierSlotOptions.value.map(o => o.key).filter(k => !nextSeedKeys.includes(k))
-          )
-        }
-      } else {
-        nextSeedKeys = []
-        nextChallengerKeys = []
+        const shuffledAll = shuffleArray(qualifierSlotOptions.value.map(o => o.key))
+        nextSeedKeys = shuffledAll.slice(0, safeSeeds)
+        nextChallengerKeys = shuffledAll.slice(safeSeeds)
       }
 
       drawnSeedKeys.value = nextSeedKeys
@@ -2086,11 +2430,9 @@ const generateOnlyPlayoffMatches = async (forceRedrawSlots = false) => {
 
       const dbRes = await persistOnlyPlayoffToDb(cat, playoffMatches, updatedConfig)
       if (dbRes.ok) {
-        statusMessage.value = forceRedrawSlots
-          ? `🔀 已重新抽籤決定「${cat}」複賽種子與對戰位置（共 ${playoffMatches.length} 場），原預賽對戰已保留！`
-          : `🏆 已更新「${cat}」複賽規則與對戰（共 ${playoffMatches.length} 場），原預賽對戰已保留！`
+        statusMessage.value = `🏆 已「只抽複賽」完成「${cat}」複賽抽籤（共 ${playoffMatches.length} 場），原預賽分組與對戰已保留。`
       } else {
-        statusMessage.value = `⚠️ 已更新「${cat}」複賽對戰並存於本機，但寫入資料庫失敗：${dbRes.error}`
+        statusMessage.value = `⚠️ 已「只抽複賽」更新「${cat}」並存於本機，但寫入資料庫失敗：${dbRes.error}`
       }
 }
 
@@ -2122,11 +2464,11 @@ const rebuildMatchesFromCurrentPools = async () => {
       }
       saveLocalConfigs(drawConfigsByCategory.value)
 
-      const dbRes = await persistCategoryDrawToDb(updatedConfig)
+      const dbRes = await persistOnlyPrelimToDb(updatedConfig)
       if (dbRes.ok) {
-        statusMessage.value = `🔄 已依目前分組重新產生「${selectedCategory.value}」循環對戰（共 ${matches.length} 場）並已同步至資料庫。`
+        statusMessage.value = `🔄 已依目前分組重新產生「${selectedCategory.value}」預賽循環對戰（共 ${matches.length} 場）並已同步至資料庫。`
       } else {
-        statusMessage.value = `⚠️ 已重算「${selectedCategory.value}」循環對戰並存於本機，但同步資料庫失敗：${dbRes.error}`
+        statusMessage.value = `⚠️ 已重算「${selectedCategory.value}」預賽循環對戰並存於本機，但同步資料庫失敗：${dbRes.error}`
       }
 }
 
@@ -2179,7 +2521,7 @@ onMounted(async () => {
         <header class="draw-header">
             <div>
                 <h1>🎲 賽程分組、彈性晉級與複賽支線設定</h1>
-                <p>從晉級名額中抽出種子直通（獨立支線），其餘晉級者先打淘汰賽，勝方再與種子會師</p>
+                <p>可選擇「只抽預賽」、「抽預賽＋複賽」或「只抽複賽」，並支援種子直通與支線淘汰</p>
             </div>
             <div class="header-actions">
                 <button @click="isTimetableOpen = true" class="btn-timetable" type="button">
@@ -2247,24 +2589,26 @@ onMounted(async () => {
 
                 <hr class="divider" />
 
-                <h2>2. 預賽分組、各組晉級數與種子抽籤設定</h2>
+                <h2>2. 預賽分組、各組晉級數與複賽抽籤設定</h2>
                 <div class="form-grid">
-                    <div class="form-group">
-                        <label for="pool-count">預賽分成幾組循環</label>
-                        <input id="pool-count"
-                               v-model.number="poolCount"
-                               type="number"
-                               min="1"
-                               :max="Math.max(1, entriesInCategory.length)"
-                               class="input" />
-                    </div>
+                    <div class="half-split-row full-span">
+                        <div class="form-group">
+                            <label for="pool-count">預賽分成幾組循環</label>
+                            <input id="pool-count"
+                                   v-model.number="poolCount"
+                                   type="number"
+                                   min="1"
+                                   :max="Math.max(1, entriesInCategory.length)"
+                                   class="input" />
+                        </div>
 
-                    <div class="form-group">
-                        <label for="round-mode">組內循環方式</label>
-                        <select id="round-mode" v-model="roundMode" class="input">
-                            <option value="single">單循環（每隊交手 1 次）</option>
-                            <option value="double">雙循環（每隊主客交手 2 次）</option>
-                        </select>
+                        <div class="form-group">
+                            <label for="round-mode">組內循環方式</label>
+                            <select id="round-mode" v-model="roundMode" class="input">
+                                <option value="single">單循環（每隊交手 1 次）</option>
+                                <option value="double">雙循環（每隊主客交手 2 次）</option>
+                            </select>
+                        </div>
                     </div>
 
                     <div class="form-group full-span">
@@ -2312,9 +2656,15 @@ onMounted(async () => {
                         <label for="playoff-placement-mode">複賽對戰決定方式</label>
                         <select id="playoff-placement-mode" v-model="playoffPlacementMode" class="input">
                             <option value="random_draw">抽的（隨機抽籤決定種子與位置）</option>
-                            <option value="by_rank">排的（依分組名次固定排列）</option>
+                            <option value="by_rank">排的（各組第1名錯開 · 對別組第2名）</option>
                         </select>
-                        <small class="hint">被抽到種子的直接晉級，其餘先打淘汰賽</small>
+                        <small class="hint">
+                            {{
+                playoffPlacementMode === 'by_rank'
+                  ? '各組第 1 名錯開排列，並與別組第 2 名對戰'
+                  : '被抽到種子的直接晉級，其餘先打淘汰賽'
+                            }}
+                        </small>
                     </div>
 
                     <div class="form-group full-span">
@@ -2327,32 +2677,37 @@ onMounted(async () => {
                     </div>
                 </div>
 
+                <div class="draw-mode-group">
+                    <div class="draw-mode-label">選擇抽籤範圍</div>
+                    <div class="draw-primary-btns">
+                        <button @click="runOnlyPrelimDraw"
+                                :disabled="isSavingDraw"
+                                class="btn-draw-prelim"
+                                type="button">
+                            {{ isSavingDraw ? '💾 儲存中...' : '🎲 只抽預賽' }}
+                        </button>
+                        <button @click="runPrelimAndPlayoffDraw"
+                                :disabled="isSavingDraw"
+                                class="btn-draw-both"
+                                type="button">
+                            {{ isSavingDraw ? '💾 儲存中...' : '🎲 抽預賽＋複賽' }}
+                        </button>
+                        <button @click="runOnlyPlayoffDraw"
+                                :disabled="isSavingDraw"
+                                class="btn-draw-playoff"
+                                type="button">
+                            {{ isSavingDraw ? '💾 儲存中...' : '🏆 只抽複賽' }}
+                        </button>
+                    </div>
+                </div>
+
                 <div class="action-buttons">
-                    <button @click="runRandomDrawAndGenerate"
-                            :disabled="isSavingDraw"
-                            class="btn-success"
-                            type="button">
-                        {{ isSavingDraw ? '💾 儲存至資料庫中...' : '🎲 一鍵抽籤：產生預賽循環 ＋ 複賽賽程' }}
-                    </button>
-                    <button v-if="playoffPlacementMode === 'random_draw'"
-                            @click="generateOnlyPlayoffMatches(true)"
-                            :disabled="isSavingDraw"
-                            class="btn-redraw"
-                            type="button">
-                        🔀 重抽複賽種子與籤位位置
-                    </button>
-                    <button @click="generateOnlyPlayoffMatches(false)"
-                            :disabled="isSavingDraw"
-                            class="btn-playoff"
-                            type="button">
-                        🏆 儲存複賽規則與對戰
-                    </button>
                     <button v-if="currentConfig?.matches?.length"
                             @click="rebuildMatchesFromCurrentPools"
                             :disabled="isSavingDraw"
                             class="btn-outline"
                             type="button">
-                        🔁 依目前分組重算預賽
+                        🔁 依目前分組重算預賽對戰
                     </button>
                     <button v-if="currentConfig"
                             @click="clearCategoryDraw"
@@ -2371,7 +2726,7 @@ onMounted(async () => {
                 </div>
 
                 <div v-if="!currentConfig" class="empty-box">
-                    尚未針對「{{ selectedCategory }}」執行抽籤。請設定各組晉級數與種子數後點擊抽籤。
+                    尚未針對「{{ selectedCategory }}」執行抽籤。請設定各組晉級數與種子數後點擊上方抽籤按鈕。
                 </div>
 
                 <template v-else>
@@ -2473,7 +2828,7 @@ onMounted(async () => {
                         複賽對戰安排（{{ playoffTournamentTree.placementModeLabel }} · 種子：{{ playoffTournamentTree.seedSummary }}，共 {{ currentConfig.playoffMatches?.length || 0 }} 場）
                     </h3>
                     <div v-if="!currentConfig.playoffMatches?.length" class="empty-box small-empty">
-                        尚未產生複賽對戰，可點擊左側「🏆 儲存複賽規則與對戰」或「🎲 一鍵抽籤」。
+                        尚未產生複賽對戰，可點擊左側「🎲 抽預賽＋複賽」或「🏆 只抽複賽」。
                     </div>
                     <div v-else class="matches-list">
                         <div v-for="(pm, pIdx) in currentConfig.playoffMatches" :key="pm.drawMatchId" class="match-item playoff-item">
@@ -2615,110 +2970,151 @@ onMounted(async () => {
                 </div>
 
                 <div class="roster-modal-body">
-                    <!-- 左側：報名（細分為「配對組合」與「未配對」） -->
                     <div class="roster-left-pane">
                         <div class="pane-banner">
                             <span>報名 · {{ modalActiveCategory }}</span>
-                            <span class="pane-sub-hint">已配對可拆組；未配對可直接下拉選單配對或刪組合</span>
+                            <span class="pane-sub-hint">
+                                {{
+                  isCurrentModalSingles
+                    ? '單打組別：可直接刪除該筆單打報名'
+                    : '已配對可拆組；未配對可直接下拉選單配對或刪組合'
+                                }}
+                            </span>
                         </div>
 
-                        <div class="reg-split-grid">
-                            <!-- 子欄 A：已配對組合（僅留拆組） -->
-                            <div class="sub-col col-paired">
+                        <template v-if="isCurrentModalSingles">
+                            <div class="sub-col col-singles-only">
                                 <div class="sub-col-title">
-                                    <span>配對組合</span>
-                                    <span class="count-pill pill-green">{{ modalPairedEntries.length }}</span>
+                                    <span>已報名名單（{{ modalActiveCategory }}）</span>
+                                    <span class="count-pill pill-blue">{{ modalEntriesInCategory.length }}</span>
                                 </div>
 
-                                <div v-if="modalPairedEntries.length === 0" class="sub-empty">
-                                    目前尚無已配對資料
+                                <div v-if="modalEntriesInCategory.length === 0" class="sub-empty">
+                                    此單打組別目前尚無已報名人員
                                 </div>
                                 <div v-else class="roster-card-list">
-                                    <div v-for="(item, idx) in modalPairedEntries"
-                                         :key="`paired_${getEntryKey(item, idx)}`"
-                                         class="roster-person-card tone-paired">
-                                        <div class="person-top-row">
-                                            <span class="person-name">{{ item.displayTeamName }}</span>
-                                            <span class="status-chip chip-green">已配對</span>
-                                        </div>
-                                        <div class="person-meta">
-                                            <span>配對碼：{{ item.pairingCode || item.partnerCode || '已配對完成' }}</span>
-                                        </div>
-                                        <div class="card-action-bar">
-                                            <button type="button"
-                                                    class="btn-card-unpair"
-                                                    :disabled="isActionSubmitting"
-                                                    @click="unpairTeamEntry(item, idx)">
-                                                拆組
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- 子欄 B：未配對（下拉選單直接決定配對對象 + 刪除組合） -->
-                            <div class="sub-col col-unpaired">
-                                <div class="sub-col-title">
-                                    <span>未配對</span>
-                                    <span class="count-pill pill-amber">{{ modalUnpairedEntries.length }}</span>
-                                </div>
-
-                                <div v-if="modalUnpairedEntries.length === 0" class="sub-empty">
-                                    此組別目前沒有未配對人員
-                                </div>
-                                <div v-else class="roster-card-list">
-                                    <div v-for="(item, idx) in modalUnpairedEntries"
-                                         :key="`unpaired_${getEntryKey(item, idx)}`"
-                                         class="roster-person-card"
-                                         :class="getPairingStatusTone(item).code === 'pending_code' ? 'tone-code' : 'tone-unpaired'">
+                                    <div v-for="(item, idx) in modalEntriesInCategory"
+                                         :key="`singles_${getEntryKey(item, idx)}`"
+                                         class="roster-person-card tone-singles">
                                         <div class="person-top-row">
                                             <span class="person-name">{{ item.displayTeamName }}</span>
                                             <div class="card-top-actions">
-                                                <span class="status-chip"
-                                                      :class="getPairingStatusTone(item).code === 'pending_code' ? 'chip-amber' : 'chip-rose'">
-                                                    {{ getPairingStatusTone(item).label }}
-                                                </span>
+                                                <span class="status-chip chip-blue">單打已報名</span>
                                                 <button type="button"
                                                         class="btn-card-delete"
                                                         :disabled="isActionSubmitting"
                                                         @click="deleteTeamOrEntry(item, idx)">
-                                                    刪組合
+                                                    刪除
                                                 </button>
                                             </div>
                                         </div>
                                         <div class="person-meta">
-                                            配對碼：{{ item.pairingCode || item.partnerCode || '尚未填寫' }}
-                                        </div>
-
-                                        <div class="inline-pair-row">
-                                            <select v-model="quickPairTargets[getEntryKey(item, idx)]"
-                                                    class="input inline-pair-select">
-                                                <option value="">下拉選擇要配對的人...</option>
-                                                <option v-for="(cand, cIdx) in getPartnerCandidatesFor(item, getEntryKey(item, idx))"
-                                                        :key="`cand_${getEntryKey(item, idx)}_${getEntryKey(cand, cIdx)}`"
-                                                        :value="getEntryKey(cand, modalUnpairedEntries.indexOf(cand) >= 0 ? modalUnpairedEntries.indexOf(cand) : cIdx)">
-                                                    {{ cand.displayTeamName }}
-                                                    <template v-if="resolveEntryGender(cand)">
-                                                        （{{ resolveEntryGender(cand) }}）
-                                                    </template>
-                                                </option>
-                                            </select>
-                                            <button type="button"
-                                                    class="btn-inline-pair"
-                                                    :disabled="isActionSubmitting || !quickPairTargets[getEntryKey(item, idx)]"
-                                                    @click="pairWithSelectedPartner(item, idx)">
-                                                配對
-                                            </button>
+                                            <span>組別：{{ modalActiveCategory }}</span>
+                                            <template v-if="item.skillLevel">
+                                                ·
+                                                <span>級數：{{ item.skillLevel }}</span>
+                                            </template>
                                         </div>
                                     </div>
                                 </div>
                             </div>
-                        </div>
+                        </template>
+
+                        <template v-else>
+                            <div class="reg-split-grid">
+                                <div class="sub-col col-paired">
+                                    <div class="sub-col-title">
+                                        <span>配對組合</span>
+                                        <span class="count-pill pill-green">{{ modalPairedEntries.length }}</span>
+                                    </div>
+
+                                    <div v-if="modalPairedEntries.length === 0" class="sub-empty">
+                                        目前尚無已配對資料
+                                    </div>
+                                    <div v-else class="roster-card-list">
+                                        <div v-for="(item, idx) in modalPairedEntries"
+                                             :key="`paired_${getEntryKey(item, idx)}`"
+                                             class="roster-person-card tone-paired">
+                                            <div class="person-top-row">
+                                                <span class="person-name">{{ item.displayTeamName }}</span>
+                                                <span class="status-chip chip-green">已配對</span>
+                                            </div>
+                                            <div class="person-meta">
+                                                <span>配對碼：{{ item.pairingCode || item.partnerCode || '已配對完成' }}</span>
+                                            </div>
+                                            <div class="card-action-bar">
+                                                <button type="button"
+                                                        class="btn-card-unpair"
+                                                        :disabled="isActionSubmitting"
+                                                        @click="unpairTeamEntry(item, idx)">
+                                                    拆組
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="sub-col col-unpaired">
+                                    <div class="sub-col-title">
+                                        <span>未配對</span>
+                                        <span class="count-pill pill-amber">{{ modalUnpairedEntries.length }}</span>
+                                    </div>
+
+                                    <div v-if="modalUnpairedEntries.length === 0" class="sub-empty">
+                                        此組別目前沒有未配對人員
+                                    </div>
+                                    <div v-else class="roster-card-list">
+                                        <div v-for="(item, idx) in modalUnpairedEntries"
+                                             :key="`unpaired_${getEntryKey(item, idx)}`"
+                                             class="roster-person-card"
+                                             :class="getPairingStatusTone(item).code === 'pending_code' ? 'tone-code' : 'tone-unpaired'">
+                                            <div class="person-top-row">
+                                                <span class="person-name">{{ item.displayTeamName }}</span>
+                                                <div class="card-top-actions">
+                                                    <span class="status-chip"
+                                                          :class="getPairingStatusTone(item).code === 'pending_code' ? 'chip-amber' : 'chip-rose'">
+                                                        {{ getPairingStatusTone(item).label }}
+                                                    </span>
+                                                    <button type="button"
+                                                            class="btn-card-delete"
+                                                            :disabled="isActionSubmitting"
+                                                            @click="deleteTeamOrEntry(item, idx)">
+                                                        刪組合
+                                                    </button>
+                                                </div>
+                                            </div>
+                                            <div class="person-meta">
+                                                配對碼：{{ item.pairingCode || item.partnerCode || '尚未填寫' }}
+                                            </div>
+
+                                            <div class="inline-pair-row">
+                                                <select v-model="quickPairTargets[getEntryKey(item, idx)]"
+                                                        class="input inline-pair-select">
+                                                    <option value="">下拉選擇要配對的人...</option>
+                                                    <option v-for="(cand, cIdx) in getPartnerCandidatesFor(item, getEntryKey(item, idx))"
+                                                            :key="`cand_${getEntryKey(item, idx)}_${getEntryKey(cand, cIdx)}`"
+                                                            :value="getEntryKey(cand, modalUnpairedEntries.indexOf(cand) >= 0 ? modalUnpairedEntries.indexOf(cand) : cIdx)">
+                                                        {{ cand.displayTeamName }}
+                                                        <template v-if="resolveEntryGender(cand)">
+                                                            （{{ resolveEntryGender(cand) }}）
+                                                        </template>
+                                                    </option>
+                                                </select>
+                                                <button type="button"
+                                                        class="btn-inline-pair"
+                                                        :disabled="isActionSubmitting || !quickPairTargets[getEntryKey(item, idx)]"
+                                                        @click="pairWithSelectedPartner(item, idx)">
+                                                    配對
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
                     </div>
 
-                    <!-- 右側：未報名區（獨立收折）與人員名單區（獨立收折） -->
                     <div class="roster-right-pane">
-                        <!-- 區塊 1：未報名區 + 新增組別（可獨立收折） -->
                         <div class="right-section-card">
                             <div class="section-header-bar">
                                 <div class="section-header-title">
@@ -2815,18 +3211,25 @@ onMounted(async () => {
                             </div>
                         </div>
 
-                        <!-- 區塊 2：人員名單區（分男生 / 女生 + 可獨立收折） -->
                         <div class="right-section-card">
                             <div class="section-header-bar">
                                 <div class="section-header-title">
                                     <span>人員名單管理（填錯人員刪除）</span>
                                     <span class="count-pill pill-blue">{{ filteredAllPlayersSummary.length }}</span>
                                 </div>
-                                <button type="button"
-                                        class="btn-section-collapse"
-                                        @click="rosterManageCollapsed = !rosterManageCollapsed">
-                                    {{ rosterManageCollapsed ? '展開' : '收折' }}
-                                </button>
+                                <div class="section-header-actions">
+                                    <button type="button"
+                                            class="btn-export-excel"
+                                            :disabled="isActionSubmitting"
+                                            @click="exportRegistrationsExcel">
+                                        📊 匯出 Excel 總名單
+                                    </button>
+                                    <button type="button"
+                                            class="btn-section-collapse"
+                                            @click="rosterManageCollapsed = !rosterManageCollapsed">
+                                        {{ rosterManageCollapsed ? '展開' : '收折' }}
+                                    </button>
+                                </div>
                             </div>
 
                             <div v-if="!rosterManageCollapsed" class="section-body-stack">
@@ -2903,43 +3306,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-    .points-pill {
-        background: #e0f2fe;
-        color: #0369a1;
-        padding: 2px 8px;
-        border-radius: 6px;
-        font-size: 11.5px;
-        font-weight: bold;
-        font-family: monospace;
-    }
-
-    .winner-pill {
-        background: #fef3c7;
-        color: #b45309;
-        padding: 2px 8px;
-        border-radius: 6px;
-        font-size: 11.5px;
-        font-weight: bold;
-    }
-
-    .record-time-pill {
-        background: #f1f5f9;
-        color: #475569;
-        padding: 2px 7px;
-        border-radius: 6px;
-        font-size: 11px;
-        font-family: monospace;
-    }
-
-    .unrecorded-pill {
-        background: #f8fafc;
-        color: #94a3b8;
-        border: 1px dashed #cbd5e1;
-        padding: 2px 7px;
-        border-radius: 6px;
-        font-size: 11px;
-    }
-
     .draw-page {
         max-width: 1280px;
         margin: 20px auto;
@@ -2950,6 +3316,7 @@ onMounted(async () => {
         color: #0f172a;
     }
 
+    /* 頁首與頂部按鈕 */
     .draw-header {
         display: flex;
         justify-content: space-between;
@@ -2995,6 +3362,37 @@ onMounted(async () => {
             background: #0d9488;
         }
 
+    .btn-primary {
+        background: #2563eb;
+        color: #ffffff;
+        border: none;
+        padding: 9px 14px;
+        border-radius: 8px;
+        font-weight: bold;
+        font-size: 13px;
+        cursor: pointer;
+    }
+
+        .btn-primary:hover {
+            background: #1d4ed8;
+        }
+
+    .btn-secondary {
+        background: #e2e8f0;
+        color: #1e293b;
+        border: 1px solid #cbd5e1;
+        padding: 9px 14px;
+        border-radius: 8px;
+        font-weight: bold;
+        font-size: 13px;
+        cursor: pointer;
+    }
+
+        .btn-secondary:hover {
+            background: #cbd5e1;
+        }
+
+    /* 狀態與錯誤提示 */
     .status-banner {
         background: #dcfce7;
         color: #166534;
@@ -3016,6 +3414,7 @@ onMounted(async () => {
         font-size: 14px;
     }
 
+    /* 組別切換列 */
     .category-bar {
         display: flex;
         flex-wrap: wrap;
@@ -3066,13 +3465,16 @@ onMounted(async () => {
         justify-content: center;
     }
 
+    /* 主版面與面板 */
     .draw-grid {
         display: grid;
-        grid-template-columns: 1fr 1.35fr;
+        grid-template-columns: minmax(330px, 1.05fr) minmax(0, 1.35fr);
         gap: 20px;
+        align-items: start;
     }
 
     .panel {
+        min-width: 0;
         background: #ffffff;
         padding: 20px;
         border-radius: 12px;
@@ -3082,19 +3484,21 @@ onMounted(async () => {
         .panel h2 {
             margin: 0 0 12px 0;
             font-size: 17px;
+            line-height: 1.35;
         }
 
     .panel-top {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        gap: 8px;
+        gap: 10px;
         margin-bottom: 12px;
         flex-wrap: wrap;
     }
 
         .panel-top h2 {
             margin: 0;
+            min-width: 0;
         }
 
     .btn-roster-hub {
@@ -3106,6 +3510,8 @@ onMounted(async () => {
         font-size: 12.5px;
         font-weight: bold;
         cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
     }
 
         .btn-roster-hub:hover {
@@ -3130,11 +3536,13 @@ onMounted(async () => {
         border-radius: 999px;
         font-size: 11px;
         font-weight: bold;
+        flex-shrink: 0;
     }
 
     .meta-time {
         font-size: 12px;
         color: #64748b;
+        white-space: nowrap;
     }
 
     .empty-box {
@@ -3152,6 +3560,7 @@ onMounted(async () => {
         font-size: 13px;
     }
 
+    /* 已報名名單 */
     .entry-list {
         display: flex;
         flex-direction: column;
@@ -3169,17 +3578,23 @@ onMounted(async () => {
         border: 1px solid #e2e8f0;
         border-radius: 6px;
         font-size: 13px;
+        min-width: 0;
     }
 
     .entry-index {
         color: #64748b;
         font-weight: bold;
         font-size: 12px;
+        flex-shrink: 0;
     }
 
     .entry-name {
         font-weight: bold;
         flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .entry-sub {
@@ -3188,6 +3603,7 @@ onMounted(async () => {
         background: #e2e8f0;
         padding: 2px 6px;
         border-radius: 4px;
+        flex-shrink: 0;
     }
 
     .divider {
@@ -3196,17 +3612,35 @@ onMounted(async () => {
         margin: 18px 0;
     }
 
+    /* 表單配置 */
     .form-grid {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
     }
+
+    .half-split-row {
+        display: grid;
+        grid-template-columns: minmax(108px, 0.85fr) minmax(156px, 1.15fr);
+        gap: 10px;
+        align-items: start;
+    }
+
+        .half-split-row > .form-group {
+            min-width: 0;
+            margin-bottom: 0;
+        }
+
+            .half-split-row > .form-group label {
+                white-space: nowrap;
+            }
 
     .form-group {
         display: flex;
         flex-direction: column;
         gap: 5px;
         margin-bottom: 8px;
+        min-width: 0;
     }
 
         .form-group.full-span {
@@ -3288,6 +3722,8 @@ onMounted(async () => {
         border-radius: 8px;
         font-size: 13px;
         background: #ffffff;
+        width: 100%;
+        box-sizing: border-box;
     }
 
     .hint {
@@ -3295,67 +3731,89 @@ onMounted(async () => {
         color: #64748b;
     }
 
+    /* 三大抽籤範圍按鈕區 */
+    .draw-mode-group {
+        margin-top: 14px;
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        padding: 12px;
+    }
+
+    .draw-mode-label {
+        font-size: 12px;
+        font-weight: 800;
+        color: #475569;
+        margin-bottom: 8px;
+    }
+
+    .draw-primary-btns {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .btn-draw-prelim {
+        background: #0284c7;
+        color: #ffffff;
+        border: none;
+        padding: 10px 10px;
+        border-radius: 8px;
+        font-weight: 800;
+        font-size: 13px;
+        cursor: pointer;
+        transition: background 0.15s ease;
+    }
+
+        .btn-draw-prelim:hover:not(:disabled) {
+            background: #0369a1;
+        }
+
+    .btn-draw-both {
+        background: #16a34a;
+        color: #ffffff;
+        border: none;
+        padding: 10px 10px;
+        border-radius: 8px;
+        font-weight: 800;
+        font-size: 13px;
+        cursor: pointer;
+        transition: background 0.15s ease;
+    }
+
+        .btn-draw-both:hover:not(:disabled) {
+            background: #15803d;
+        }
+
+    .btn-draw-playoff {
+        background: #7c3aed;
+        color: #ffffff;
+        border: none;
+        padding: 10px 10px;
+        border-radius: 8px;
+        font-weight: 800;
+        font-size: 13px;
+        cursor: pointer;
+        transition: background 0.15s ease;
+    }
+
+        .btn-draw-playoff:hover:not(:disabled) {
+            background: #6d28d9;
+        }
+
+        .btn-draw-prelim:disabled,
+        .btn-draw-both:disabled,
+        .btn-draw-playoff:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+
+    /* 次要操作按鈕 */
     .action-buttons {
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
-        margin-top: 16px;
-    }
-
-    .btn-primary {
-        background: #2563eb;
-        color: #ffffff;
-        border: none;
-        padding: 9px 14px;
-        border-radius: 8px;
-        font-weight: bold;
-        font-size: 13px;
-        cursor: pointer;
-    }
-
-    .btn-secondary {
-        background: #e2e8f0;
-        color: #1e293b;
-        border: 1px solid #cbd5e1;
-        padding: 9px 14px;
-        border-radius: 8px;
-        font-weight: bold;
-        font-size: 13px;
-        cursor: pointer;
-    }
-
-    .btn-success {
-        background: #16a34a;
-        color: #ffffff;
-        border: none;
-        padding: 10px 16px;
-        border-radius: 8px;
-        font-weight: bold;
-        font-size: 14px;
-        cursor: pointer;
-        width: 100%;
-    }
-
-    .btn-redraw {
-        background: #0284c7;
-        color: #ffffff;
-        border: none;
-        padding: 8px 12px;
-        border-radius: 8px;
-        font-weight: bold;
-        font-size: 13px;
-        cursor: pointer;
-    }
-
-    .btn-playoff {
-        background: #7c3aed;
-        color: #ffffff;
-        border: none;
-        padding: 8px 12px;
-        border-radius: 8px;
-        font-weight: bold;
-        font-size: 13px;
-        cursor: pointer;
+        margin-top: 10px;
     }
 
     .btn-outline {
@@ -3380,6 +3838,7 @@ onMounted(async () => {
         cursor: pointer;
     }
 
+    /* 分組卡片與對戰列表 */
     .pools-grid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
@@ -3473,6 +3932,7 @@ onMounted(async () => {
 
     .match-pair {
         flex: 1;
+        min-width: 0;
     }
 
     .vs {
@@ -3483,6 +3943,44 @@ onMounted(async () => {
         font-size: 12px;
     }
 
+    .points-pill {
+        background: #e0f2fe;
+        color: #0369a1;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        font-weight: bold;
+        font-family: monospace;
+    }
+
+    .winner-pill {
+        background: #fef3c7;
+        color: #b45309;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        font-weight: bold;
+    }
+
+    .record-time-pill {
+        background: #f1f5f9;
+        color: #475569;
+        padding: 2px 7px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-family: monospace;
+    }
+
+    .unrecorded-pill {
+        background: #f8fafc;
+        color: #94a3b8;
+        border: 1px dashed #cbd5e1;
+        padding: 2px 7px;
+        border-radius: 6px;
+        font-size: 11px;
+    }
+
+    /* 預賽循環圖與複賽淘汰樹 */
     .inline-diagram-block {
         margin-top: 14px;
         padding: 12px;
@@ -3706,6 +4204,7 @@ onMounted(async () => {
         text-overflow: ellipsis;
     }
 
+    /* 配對與組別管理 Modal */
     .roster-modal-backdrop {
         position: fixed;
         inset: 0;
@@ -3865,6 +4364,37 @@ onMounted(async () => {
         color: #0f172a;
     }
 
+    .section-header-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+    }
+
+    .btn-export-excel {
+        background: #ecfdf5;
+        color: #047857;
+        border: 1px solid #6ee7b7;
+        border-radius: 7px;
+        padding: 4px 9px;
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.12s ease;
+        white-space: nowrap;
+    }
+
+        .btn-export-excel:hover:not(:disabled) {
+            background: #059669;
+            border-color: #059669;
+            color: #ffffff;
+        }
+
+        .btn-export-excel:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
     .btn-section-collapse {
         background: #f8fafc;
         color: #334155;
@@ -3926,7 +4456,8 @@ onMounted(async () => {
         padding-right: 12px;
     }
 
-        .sub-col.col-unpaired {
+        .sub-col.col-unpaired,
+        .sub-col.col-singles-only {
             border-right: none;
             padding-right: 0;
         }
@@ -4007,6 +4538,12 @@ onMounted(async () => {
             color: #881337;
         }
 
+        .roster-person-card.tone-singles {
+            background: #f8fafc;
+            border-color: #cbd5e1;
+            color: #0f172a;
+        }
+
     .person-top-row {
         display: flex;
         justify-content: space-between;
@@ -4045,6 +4582,11 @@ onMounted(async () => {
     .chip-rose {
         background: #ffe4e6;
         color: #be123c;
+    }
+
+    .chip-blue {
+        background: #dbeafe;
+        color: #1d4ed8;
     }
 
     .person-meta {
@@ -4300,9 +4842,12 @@ onMounted(async () => {
         text-overflow: ellipsis;
     }
 
+    /* 響應式斷點 */
     @media (max-width: 900px) {
         .draw-grid,
         .form-grid,
+        .half-split-row,
+        .draw-primary-btns,
         .roster-modal-body,
         .reg-split-grid {
             grid-template-columns: 1fr;

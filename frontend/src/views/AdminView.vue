@@ -36,6 +36,9 @@ const courtOptions = computed(() => {
 
 const currentCourtId = ref('court_1')
 const currentMatchId = ref('match_01')
+const refereeName = ref('')
+const isSwapped = ref(false)
+
 const teamAName = ref('載入中...')
 const teamBName = ref('載入中...')
 const scoreA = ref(0)
@@ -51,6 +54,35 @@ const isReadyForReferee = ref(false)
 const readyNotice = ref('')
 let timerInterval = null
 let connection = null
+
+// 依 isSwapped 決定畫面左側與右側各自對應哪一隊 ('A' 或 'B')
+const leftSide = computed(() => (isSwapped.value ? 'B' : 'A'))
+const rightSide = computed(() => (isSwapped.value ? 'A' : 'B'))
+
+const getTeamInfo = (side) => {
+      if (side === 'A') {
+        return {
+          code: 'A',
+          name: teamAName.value,
+          score: scoreA.value,
+          isServing: server.value === 'A'
+        }
+      }
+      return {
+        code: 'B',
+        name: teamBName.value,
+        score: scoreB.value,
+        isServing: server.value === 'B'
+      }
+}
+
+const leftTeam = computed(() => getTeamInfo(leftSide.value))
+const rightTeam = computed(() => getTeamInfo(rightSide.value))
+
+// 21 分制 11 分換邊提醒（任一方達 11 分且尚未換邊時提示）
+const shouldRemindSwitchSides = computed(() => {
+      return matchStatus.value === '進行中' && !isSwapped.value && (scoreA.value >= 11 || scoreB.value >= 11)
+})
 
 const isValidTeamName = (name) => {
       return Boolean(
@@ -91,6 +123,19 @@ const applyStateToView = (state) => {
       matchStatus.value = state.status || '準備中'
       elapsedSeconds.value = state.elapsedSeconds ?? 0
       isReadyForReferee.value = Boolean(state.isReadyForReferee)
+
+      // 優先讀取 Manager 指派的 assignedAdmin，若無則讀 refereeName
+      const incomingReferee =
+        typeof state.assignedAdmin === 'string' && state.assignedAdmin.trim() && state.assignedAdmin.trim() !== '尚未指派'
+          ? state.assignedAdmin.trim()
+          : typeof state.refereeName === 'string'
+            ? state.refereeName.trim()
+            : ''
+      refereeName.value = incomingReferee
+
+      if (typeof state.isSwapped === 'boolean') {
+        isSwapped.value = state.isSwapped
+      }
 
       syncReadyNotice()
 
@@ -188,6 +233,8 @@ const changeCourt = async (newCourtId) => {
           teamBName.value = '載入中...'
           scoreA.value = 0
           scoreB.value = 0
+          isSwapped.value = false
+          refereeName.value = ''
           matchStatus.value = '準備中'
           elapsedSeconds.value = 0
           isReadyForReferee.value = false
@@ -206,6 +253,9 @@ const broadcastScore = async () => {
         await connection.invoke("UpdateScore", {
           courtId: currentCourtId.value,
           matchId: currentMatchId.value,
+          refereeName: refereeName.value.trim(),
+          assignedAdmin: refereeName.value.trim() || '尚未指派',
+          isSwapped: Boolean(isSwapped.value),
           teamAScore: scoreA.value,
           teamBScore: scoreB.value,
           setA: setA.value,
@@ -219,6 +269,11 @@ const broadcastScore = async () => {
           isReadyForReferee: Boolean(isReadyForReferee.value)
         })
       }
+}
+
+const toggleSwitchSides = async () => {
+      isSwapped.value = !isSwapped.value
+      await broadcastScore()
 }
 
 const startMatch = async () => {
@@ -274,6 +329,7 @@ const resetScore = async () => {
       if (!confirm("確定要重置當前局的分數與時間嗎？")) return
       scoreA.value = 0
       scoreB.value = 0
+      isSwapped.value = false
       elapsedSeconds.value = 0
       matchStatus.value = '準備中'
       isReadyForReferee.value = false
@@ -295,10 +351,15 @@ const resetScore = async () => {
                     </option>
                 </select>
                 <span class="match-id-pill">賽事編號：{{ currentMatchId }}</span>
+                <span class="referee-chip">👨‍⚖️ 裁判：{{ refereeName || '尚未指派' }}</span>
             </div>
 
             <div v-if="readyNotice" class="ready-banner">
                 {{ readyNotice }}
+            </div>
+
+            <div v-if="shouldRemindSwitchSides" class="switch-hint-banner">
+                💡 已達 11 分（21 分制換邊點），如需交換左右場地請按「⇄ 換邊」
             </div>
 
             <div class="match-control-bar">
@@ -312,40 +373,48 @@ const resetScore = async () => {
                     <button @click="pauseMatch" class="btn-ctrl btn-pause" :disabled="matchStatus !== '進行中'">⏸ 中場暫停</button>
                     <button @click="resumeMatch" class="btn-ctrl btn-resume" :disabled="matchStatus !== '中場暫停'">⏯ 繼續比賽</button>
                     <button @click="endMatch" class="btn-ctrl btn-end" :disabled="matchStatus === '準備中' || matchStatus === '已結束'">⏹ 結束比賽</button>
+                    <button @click="toggleSwitchSides" class="btn-ctrl btn-swap">
+                        ⇄ 換邊 {{ isSwapped ? '（已交換）' : '' }}
+                    </button>
                 </div>
             </div>
         </header>
 
         <div class="scoreboard">
-            <div class="team-card" :class="{ 'serving': server === 'A' }">
-                <div v-if="server === 'A'" class="server-tag">🏸 發球</div>
-                <h2 class="team-name">{{ teamAName }}</h2>
-                <div class="score-box">{{ scoreA }}</div>
+            <!-- 左側選手 -->
+            <div class="team-card" :class="{ 'serving': leftTeam.isServing }">
+                <div v-if="leftTeam.isServing" class="server-tag">🏸 發球</div>
+                <div class="side-label">左側（{{ leftTeam.code }} 區）</div>
+                <h2 class="team-name">{{ leftTeam.name }}</h2>
+                <div class="score-box">{{ leftTeam.score }}</div>
                 <div class="btn-group">
-                    <button @click="addScore('A')" class="btn-add" :disabled="matchStatus !== '進行中'">+ 分</button>
-                    <button @click="minusScore('A')" class="btn-minus" :disabled="matchStatus !== '進行中'">- 分</button>
+                    <button @click="addScore(leftTeam.code)" class="btn-add" :disabled="matchStatus !== '進行中'">+ 分</button>
+                    <button @click="minusScore(leftTeam.code)" class="btn-minus" :disabled="matchStatus !== '進行中'">- 分</button>
                 </div>
             </div>
 
             <div class="vs-divider">VS</div>
 
-            <div class="team-card" :class="{ 'serving': server === 'B' }">
-                <div v-if="server === 'B'" class="server-tag">🏸 發球</div>
-                <h2 class="team-name">{{ teamBName }}</h2>
-                <div class="score-box">{{ scoreB }}</div>
+            <!-- 右側選手 -->
+            <div class="team-card" :class="{ 'serving': rightTeam.isServing }">
+                <div v-if="rightTeam.isServing" class="server-tag">🏸 發球</div>
+                <div class="side-label">右側（{{ rightTeam.code }} 區）</div>
+                <h2 class="team-name">{{ rightTeam.name }}</h2>
+                <div class="score-box">{{ rightTeam.score }}</div>
                 <div class="btn-group">
-                    <button @click="addScore('B')" class="btn-add" :disabled="matchStatus !== '進行中'">+ 分</button>
-                    <button @click="minusScore('B')" class="btn-minus" :disabled="matchStatus !== '進行中'">- 分</button>
+                    <button @click="addScore(rightTeam.code)" class="btn-add" :disabled="matchStatus !== '進行中'">+ 分</button>
+                    <button @click="minusScore(rightTeam.code)" class="btn-minus" :disabled="matchStatus !== '進行中'">- 分</button>
                 </div>
             </div>
         </div>
+
         <button @click="resetScore" class="btn-reset">重置當前局分數與狀態</button>
     </div>
 </template>
 
 <style scoped>
     .badminton-container {
-        max-width: 850px;
+        max-width: 880px;
         margin: 30px auto;
         padding: 25px;
         background: #f8fafc;
@@ -378,11 +447,32 @@ const resetScore = async () => {
         font-size: 13px;
     }
 
+    .referee-chip {
+        background: #e0e7ff;
+        color: #3730a3;
+        padding: 4px 12px;
+        border-radius: 6px;
+        font-size: 13px;
+        font-weight: bold;
+    }
+
     .ready-banner {
         background: #e0f2fe;
         color: #0369a1;
         border: 1px solid #7dd3fc;
         padding: 10px 16px;
+        border-radius: 10px;
+        font-weight: bold;
+        font-size: 14px;
+        margin: 10px auto;
+        max-width: 720px;
+    }
+
+    .switch-hint-banner {
+        background: #fef9c3;
+        color: #854d0e;
+        border: 1px solid #fde047;
+        padding: 8px 16px;
         border-radius: 10px;
         font-weight: bold;
         font-size: 14px;
@@ -399,13 +489,15 @@ const resetScore = async () => {
         background: white;
         padding: 14px;
         border-radius: 12px;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
     }
 
     .status-info {
         display: flex;
         align-items: center;
-        gap: 16px;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 12px;
     }
 
     .status-badge {
@@ -487,6 +579,10 @@ const resetScore = async () => {
         background: #ef4444;
     }
 
+    .btn-swap {
+        background: #6366f1;
+    }
+
     .scoreboard {
         display: flex;
         justify-content: center;
@@ -502,7 +598,7 @@ const resetScore = async () => {
         border-radius: 12px;
         border: 2px solid transparent;
         position: relative;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
     }
 
         .team-card.serving {
@@ -521,11 +617,17 @@ const resetScore = async () => {
         font-size: 12px;
     }
 
+    .side-label {
+        font-size: 12px;
+        color: #64748b;
+        font-weight: bold;
+    }
+
     .team-name {
         font-size: 20px;
         font-weight: bold;
         color: #1e293b;
-        margin: 10px 0;
+        margin: 8px 0 10px;
         min-height: 30px;
     }
 

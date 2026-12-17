@@ -38,6 +38,9 @@ const selectedCourtId = ref('court_1')
 const currentMatchId = ref('')
 const eventCategory = ref('男子單打')
 const roundName = ref('預賽 / 小組賽')
+const refereeName = ref('')
+const isSwapped = ref(false)
+
 const teamAName = ref('載入中...')
 const teamBName = ref('載入中...')
 const scoreA = ref(0)
@@ -59,6 +62,41 @@ const matchTitleDisplay = computed(() => {
       return cat || rd || '賽事進行中'
 })
 
+// 依 isSwapped 決定左邊與右邊顯示哪一隊（名稱、分數、發球權同步交換）
+const leftBoardTeam = computed(() => {
+      if (isSwapped.value) {
+        return {
+          code: 'B',
+          name: teamBName.value,
+          score: scoreB.value,
+          isServing: server.value === 'B'
+        }
+      }
+      return {
+        code: 'A',
+        name: teamAName.value,
+        score: scoreA.value,
+        isServing: server.value === 'A'
+      }
+})
+
+const rightBoardTeam = computed(() => {
+      if (isSwapped.value) {
+        return {
+          code: 'A',
+          name: teamAName.value,
+          score: scoreA.value,
+          isServing: server.value === 'A'
+        }
+      }
+      return {
+        code: 'B',
+        name: teamBName.value,
+        score: scoreB.value,
+        isServing: server.value === 'B'
+      }
+})
+
 const formatTime = (totalSeconds) => {
       const safeSec = Math.max(0, Number(totalSeconds) || 0)
       const mins = Math.floor(safeSec / 60)
@@ -69,39 +107,54 @@ const formatTime = (totalSeconds) => {
 const applyCourtState = (state) => {
       if (!state) return
 
-      if (Object.prototype.hasOwnProperty.call(state, 'matchId')) {
-        currentMatchId.value = state.matchId || ''
+      const rawMatchId = state.matchId ?? state.MatchId
+      if (rawMatchId !== undefined) {
+        currentMatchId.value = rawMatchId || ''
       }
 
-      // 組別與階段名稱：有傳入非空字串就更新，避免空值誤覆蓋
-      if (typeof state.eventCategory === 'string' && state.eventCategory.trim() !== '') {
-        eventCategory.value = state.eventCategory.trim()
-      }
-      if (typeof state.round === 'string' && state.round.trim() !== '') {
-        roundName.value = state.round.trim()
+      const rawCategory = state.eventCategory ?? state.EventCategory
+      if (typeof rawCategory === 'string' && rawCategory.trim() !== '') {
+        eventCategory.value = rawCategory.trim()
       }
 
-      scoreA.value = state.teamAScore ?? 0
-      scoreB.value = state.teamBScore ?? 0
-      setA.value = state.setA ?? 0
-      setB.value = state.setB ?? 0
-      currentSet.value = state.currentSet ?? 1
-      server.value = state.server ?? 'A'
+      const rawRound = state.round ?? state.Round
+      if (typeof rawRound === 'string' && rawRound.trim() !== '') {
+        roundName.value = rawRound.trim()
+      }
 
-      if (typeof state.teamAName === 'string' && state.teamAName.trim() !== '') {
-        teamAName.value = state.teamAName.trim()
+      const rawReferee = state.refereeName ?? state.RefereeName
+      if (typeof rawReferee === 'string') {
+        refereeName.value = rawReferee.trim()
+      }
+
+      const rawSwapped = state.isSwapped ?? state.IsSwapped
+      if (typeof rawSwapped === 'boolean') {
+        isSwapped.value = rawSwapped
+      }
+
+      scoreA.value = state.teamAScore ?? state.TeamAScore ?? 0
+      scoreB.value = state.teamBScore ?? state.TeamBScore ?? 0
+      setA.value = state.setA ?? state.SetA ?? 0
+      setB.value = state.setB ?? state.SetB ?? 0
+      currentSet.value = state.currentSet ?? state.CurrentSet ?? 1
+      server.value = state.server ?? state.Server ?? 'A'
+
+      const rawTeamA = state.teamAName ?? state.TeamAName
+      if (typeof rawTeamA === 'string' && rawTeamA.trim() !== '') {
+        teamAName.value = rawTeamA.trim()
       } else if (!currentMatchId.value) {
         teamAName.value = '等待指派隊伍 A'
       }
 
-      if (typeof state.teamBName === 'string' && state.teamBName.trim() !== '') {
-        teamBName.value = state.teamBName.trim()
+      const rawTeamB = state.teamBName ?? state.TeamBName
+      if (typeof rawTeamB === 'string' && rawTeamB.trim() !== '') {
+        teamBName.value = rawTeamB.trim()
       } else if (!currentMatchId.value) {
         teamBName.value = '等待指派隊伍 B'
       }
 
-      matchStatus.value = state.status || '準備中'
-      elapsedSeconds.value = state.elapsedSeconds ?? 0
+      matchStatus.value = state.status ?? state.Status ?? '準備中'
+      elapsedSeconds.value = state.elapsedSeconds ?? state.ElapsedSeconds ?? 0
 }
 
 const fetchBoardState = async (courtId) => {
@@ -129,6 +182,8 @@ const switchBoardCourt = async (newCourtId) => {
       setA.value = 0
       setB.value = 0
       currentSet.value = 1
+      isSwapped.value = false
+      refereeName.value = ''
       matchStatus.value = '準備中'
       elapsedSeconds.value = 0
 
@@ -174,7 +229,8 @@ onMounted(async () => {
         .build()
 
       connection.on('ReceiveScoreUpdate', (state) => {
-        if (state && state.courtId === selectedCourtId.value) {
+        const recvCourtId = state?.courtId ?? state?.CourtId
+        if (state && recvCourtId === selectedCourtId.value) {
           applyCourtState(state)
         }
       })
@@ -229,6 +285,7 @@ onUnmounted(async () => {
                     </option>
                 </select>
                 <span v-if="currentMatchId" class="match-tag">{{ currentMatchId }}</span>
+                <span v-if="isSwapped" class="swap-pill">⇄ 已換邊</span>
             </div>
 
             <div class="board-status-bar">
@@ -244,23 +301,26 @@ onUnmounted(async () => {
                     }}
                 </span>
                 <span class="set-indicator">第 {{ currentSet }} 局（局數 {{ setA }} : {{ setB }}）</span>
+                <span class="referee-badge">👨‍⚖️ 裁判：{{ refereeName || '未設定' }}</span>
                 <span class="board-timer">⏱️ {{ formatTime(elapsedSeconds) }}</span>
             </div>
         </header>
 
         <div class="scoreboard">
-            <div class="team-card" :class="{ serving: server === 'A' && matchStatus === '進行中' }">
-                <div v-if="server === 'A' && matchStatus === '進行中'" class="server-tag">🏸 發球中</div>
-                <h2 class="team-name">{{ teamAName }}</h2>
-                <div class="score-box">{{ scoreA }}</div>
+            <div class="team-card" :class="{ serving: leftBoardTeam.isServing && matchStatus === '進行中' }">
+                <div v-if="leftBoardTeam.isServing && matchStatus === '進行中'" class="server-tag">🏸 發球中</div>
+                <div class="side-badge">左方 · {{ leftBoardTeam.code }} 區</div>
+                <h2 class="team-name">{{ leftBoardTeam.name }}</h2>
+                <div class="score-box">{{ leftBoardTeam.score }}</div>
             </div>
 
             <div class="vs-divider">VS</div>
 
-            <div class="team-card" :class="{ serving: server === 'B' && matchStatus === '進行中' }">
-                <div v-if="server === 'B' && matchStatus === '進行中'" class="server-tag">🏸 發球中</div>
-                <h2 class="team-name">{{ teamBName }}</h2>
-                <div class="score-box">{{ scoreB }}</div>
+            <div class="team-card" :class="{ serving: rightBoardTeam.isServing && matchStatus === '進行中' }">
+                <div v-if="rightBoardTeam.isServing && matchStatus === '進行中'" class="server-tag">🏸 發球中</div>
+                <div class="side-badge">右方 · {{ rightBoardTeam.code }} 區</div>
+                <h2 class="team-name">{{ rightBoardTeam.name }}</h2>
+                <div class="score-box">{{ rightBoardTeam.score }}</div>
             </div>
         </div>
     </div>
@@ -296,6 +356,7 @@ onUnmounted(async () => {
         display: flex;
         justify-content: center;
         align-items: center;
+        flex-wrap: wrap;
         gap: 10px;
     }
 
@@ -315,6 +376,15 @@ onUnmounted(async () => {
         border-radius: 6px;
         font-size: 13px;
         font-family: monospace;
+    }
+
+    .swap-pill {
+        background: #4f46e5;
+        color: #eef2ff;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: bold;
     }
 
     .board-status-bar {
@@ -359,6 +429,16 @@ onUnmounted(async () => {
         border-radius: 16px;
     }
 
+    .referee-badge {
+        font-size: 14px;
+        font-weight: bold;
+        color: #e0e7ff;
+        background: #312e81;
+        border: 1px solid #6366f1;
+        padding: 5px 14px;
+        border-radius: 16px;
+    }
+
     .board-timer {
         font-size: 20px;
         font-weight: bold;
@@ -388,6 +468,16 @@ onUnmounted(async () => {
             background-color: #064e3b;
         }
 
+    .side-badge {
+        display: inline-block;
+        font-size: 12px;
+        color: #94a3b8;
+        background: #0f172a;
+        padding: 2px 10px;
+        border-radius: 999px;
+        margin-bottom: 6px;
+    }
+
     .server-tag {
         position: absolute;
         top: 15px;
@@ -403,12 +493,6 @@ onUnmounted(async () => {
         font-size: 22px;
         margin-bottom: 6px;
         color: #e2e8f0;
-    }
-
-    .set-score-sub {
-        font-size: 14px;
-        color: #94a3b8;
-        margin-bottom: 6px;
     }
 
     .score-box {
