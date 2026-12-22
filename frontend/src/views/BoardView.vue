@@ -253,7 +253,7 @@ const switchBoardCourt = async (newCourtId) => {
 const handleStorageSync = async (e) => {
       if (e.key === STORAGE_COURT_COUNT_KEY && !route.query.courts) {
         totalCourts.value = resolveCourtCount()
-        const isStillValid = courtOptions.value.some(opt => opt.value === selectedCourtId.value)
+        const isStillValid = courtOptions.value.some((opt) => opt.value === selectedCourtId.value)
         if (!isStillValid) {
           await switchBoardCourt('court_1')
         }
@@ -265,7 +265,7 @@ onMounted(async () => {
 
       if (route.query.court) {
         const requestedCourt = String(route.query.court)
-        const isValidCourt = courtOptions.value.some(opt => opt.value === requestedCourt)
+        const isValidCourt = courtOptions.value.some((opt) => opt.value === requestedCourt)
         selectedCourtId.value = isValidCourt ? requestedCourt : 'court_1'
       }
 
@@ -326,28 +326,28 @@ onUnmounted(async () => {
 </script>
 
 <template>
-    <div ref="stageRef" class="board-stage" :class="{ 'is-fullscreen': isFullscreen }">
-        <div class="board-container">
+    <div ref="stageRef" class="px-stage" :class="{ 'is-fullscreen': isFullscreen }">
+        <div class="px-poly-bg" aria-hidden="true"></div>
+
+        <div class="px-board">
             <button type="button"
                     class="fullscreen-btn"
                     :class="{ active: isFullscreen }"
                     :title="isFullscreen ? '退出全螢幕 (ESC)' : '進入全螢幕模式'"
                     @click="toggleFullscreen">
-                <span>{{ isFullscreen ? '⛶' : '⛶' }}</span>
-                <span>{{ isFullscreen ? '退出全螢幕' : '全螢幕模式' }}</span>
+                <span>⛶</span>
+                <span>{{ isFullscreen ? 'EXIT FULL' : 'FULLSCREEN' }}</span>
             </button>
 
             <p v-if="fullscreenNotice" class="fullscreen-notice">{{ fullscreenNotice }}</p>
 
             <header class="header">
-                <div class="header-top">
-                    <div class="live-eyebrow">
-                        <span class="pulse-dot" :class="matchStatus"></span>
-                        <span>LIVE BROADCAST SCOREBOARD</span>
-                    </div>
-                    <h1 class="main-title">🏆 現場即時比分大看板</h1>
-                    <div class="event-banner">{{ matchTitleDisplay }}</div>
+                <div class="live-eyebrow">
+                    <span class="pulse-dot" :class="matchStatus"></span>
+                    <span>LIVE SCOREBOARD</span>
                 </div>
+                <h1 class="main-title">現場即時比分大看板</h1>
+                <div class="event-banner">{{ matchTitleDisplay }}</div>
 
                 <div class="court-selector">
                     <label for="board-court-select" class="selector-label">觀看場地</label>
@@ -367,7 +367,7 @@ onUnmounted(async () => {
                     <span class="status-pill" :class="matchStatus">
                         {{
               matchStatus === '進行中'
-                ? '🔴 實況進行中'
+                ? '■ 實況進行中'
                 : matchStatus === '中場暫停'
                   ? '⏸ 中場暫停'
                   : matchStatus === '已結束'
@@ -376,20 +376,22 @@ onUnmounted(async () => {
                         }}
                     </span>
                     <span class="set-indicator">
-                        第 {{ currentSet }} 局 · 局數 <strong>{{ setA }} : {{ setB }}</strong>
+                        第 {{ currentSet }} 局 · SET <strong>{{ setA }} : {{ setB }}</strong>
                     </span>
-                    <span class="referee-badge">👨‍⚖️ 裁判：{{ refereeName || '未設定' }}</span>
-                    <span class="board-timer">⏱️ {{ formatTime(elapsedSeconds) }}</span>
+                    <span class="referee-badge">裁判：{{ refereeName || '未設定' }}</span>
+                    <span class="board-timer">TIME {{ formatTime(elapsedSeconds) }}</span>
                 </div>
             </header>
 
             <main class="scoreboard">
-                <section class="team-card"
+                <section class="px-panel team-card"
                          :class="{ serving: leftBoardTeam.isServing && matchStatus === '進行中' }">
                     <div class="card-top-row">
-                        <span class="side-badge">左方 · {{ leftBoardTeam.code }} 區</span>
+                        <span class="side-badge" :class="leftBoardTeam.code.toLowerCase()">
+                            LEFT · {{ leftBoardTeam.code }} 區
+                        </span>
                         <span v-if="leftBoardTeam.isServing && matchStatus === '進行中'" class="server-tag">
-                            🏸 發球中
+                            ★ SERVE
                         </span>
                     </div>
                     <h2 class="team-name" :title="leftBoardTeam.name">{{ leftBoardTeam.name }}</h2>
@@ -399,17 +401,17 @@ onUnmounted(async () => {
                 </section>
 
                 <div class="vs-divider" aria-hidden="true">
-                    <span class="vs-line"></span>
                     <span class="vs-text">VS</span>
-                    <span class="vs-line"></span>
                 </div>
 
-                <section class="team-card"
+                <section class="px-panel team-card"
                          :class="{ serving: rightBoardTeam.isServing && matchStatus === '進行中' }">
                     <div class="card-top-row">
-                        <span class="side-badge">右方 · {{ rightBoardTeam.code }} 區</span>
+                        <span class="side-badge" :class="rightBoardTeam.code.toLowerCase()">
+                            RIGHT · {{ rightBoardTeam.code }} 區
+                        </span>
                         <span v-if="rightBoardTeam.isServing && matchStatus === '進行中'" class="server-tag">
-                            🏸 發球中
+                            ★ SERVE
                         </span>
                     </div>
                     <h2 class="team-name" :title="rightBoardTeam.name">{{ rightBoardTeam.name }}</h2>
@@ -423,110 +425,117 @@ onUnmounted(async () => {
 </template>
 
 <style scoped>
-    .board-stage {
+    .px-stage {
+        position: relative;
         min-height: 100vh;
-        padding: 28px 20px;
+        padding: 24px 16px;
         box-sizing: border-box;
-        background: radial-gradient(circle at 15% 10%, rgba(56, 189, 248, 0.14), transparent 36%), radial-gradient(circle at 85% 15%, rgba(16, 185, 129, 0.12), transparent 38%), linear-gradient(180deg, #060b16 0%, #0b1324 100%);
+        background-color: #0b1120;
+        background-image: linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+        background-size: 16px 16px;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-family: 'Noto Sans TC', 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        font-family: ui-monospace, 'Cascadia Mono', 'Segoe UI', system-ui, sans-serif;
+        color: #f8fafc;
+        overflow-x: hidden;
     }
 
-    .board-container {
+    .px-poly-bg {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 0;
+        background: linear-gradient(135deg, rgba(16, 185, 129, 0.22) 0%, transparent 44%), linear-gradient(315deg, rgba(59, 130, 246, 0.2) 0%, transparent 48%);
+        clip-path: polygon(0 0, 100% 0, 100% 40%, 64% 64%, 20% 88%, 0 70%);
+    }
+
+    .px-board {
         position: relative;
+        z-index: 1;
         width: 100%;
         max-width: 1080px;
-        padding: 32px 36px 38px;
-        background: rgba(15, 23, 42, 0.88);
-        backdrop-filter: blur(14px);
-        color: #f8fafc;
-        border-radius: 28px;
-        border: 1px solid rgba(148, 163, 184, 0.18);
-        box-shadow: 0 25px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        padding: 28px 32px 34px;
+        background: #182235;
+        border: 4px solid #050811;
+        box-shadow: 8px 8px 0 #050811;
+        clip-path: polygon( 0 14px, 14px 0, calc(100% - 14px) 0, 100% 14px, 100% calc(100% - 14px), calc(100% - 14px) 100%, 14px 100%, 0 calc(100% - 14px) );
         text-align: center;
         box-sizing: border-box;
-        transition: max-width 0.25s ease, padding 0.25s ease, border-radius 0.25s ease;
     }
 
     .fullscreen-btn {
         position: absolute;
-        top: 22px;
-        right: 24px;
+        top: 18px;
+        right: 20px;
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        padding: 8px 14px;
-        border-radius: 12px;
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        background: rgba(30, 41, 59, 0.85);
-        color: #e2e8f0;
-        font-size: 13px;
-        font-weight: 700;
+        padding: 7px 12px;
+        border: 3px solid #050811;
+        box-shadow: 3px 3px 0 #050811;
+        background: #334155;
+        color: #f8fafc;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 900;
         cursor: pointer;
         z-index: 5;
-        transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
     }
 
-        .fullscreen-btn:hover {
-            background: rgba(51, 65, 85, 0.95);
-            border-color: #38bdf8;
-            color: #ffffff;
-            transform: translateY(-1px);
+        .fullscreen-btn.active {
+            background: #0284c7;
+            color: #e0f2fe;
         }
 
-        .fullscreen-btn.active {
-            background: rgba(14, 165, 233, 0.2);
-            border-color: #38bdf8;
-            color: #bae6fd;
+        .fullscreen-btn:active {
+            transform: translate(2px, 2px);
+            box-shadow: 1px 1px 0 #050811;
         }
 
     .fullscreen-notice {
         margin: 0 0 10px;
-        font-size: 13px;
-        color: #fbbf24;
+        font-size: 12px;
+        color: #fde047;
+        font-weight: 800;
     }
 
-    /* 全螢幕模式下的放大與沉浸式調整 */
-    .board-stage.is-fullscreen {
+    .px-stage.is-fullscreen {
         width: 100vw;
         height: 100vh;
-        padding: 24px 32px;
+        padding: 20px 28px;
     }
 
-        .board-stage.is-fullscreen .board-container {
+        .px-stage.is-fullscreen .px-board {
             max-width: 100%;
             height: 100%;
-            border-radius: 20px;
             display: flex;
             flex-direction: column;
             justify-content: space-between;
-            padding: 28px 40px 34px;
         }
 
-        .board-stage.is-fullscreen .scoreboard {
+        .px-stage.is-fullscreen .scoreboard {
             flex: 1;
-            margin-top: 24px;
-            gap: 32px;
+            margin-top: 20px;
+            gap: 28px;
         }
 
-        .board-stage.is-fullscreen .team-name {
+        .px-stage.is-fullscreen .team-name {
             font-size: clamp(28px, 3.6vw, 46px);
         }
 
-        .board-stage.is-fullscreen .score-frame {
+        .px-stage.is-fullscreen .score-frame {
             flex: 1;
             display: flex;
             align-items: center;
             justify-content: center;
         }
 
-        .board-stage.is-fullscreen .score-box {
-            font-size: clamp(104px, 18vw, 210px);
+        .px-stage.is-fullscreen .score-box {
+            font-size: clamp(104px, 18vw, 200px);
         }
 
-    .header-top {
+    .header {
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -537,27 +546,27 @@ onUnmounted(async () => {
         align-items: center;
         gap: 8px;
         font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.18em;
-        color: #94a3b8;
-        margin-bottom: 6px;
+        font-weight: 900;
+        letter-spacing: 0.16em;
+        color: #6ee7b7;
+        background: #12382b;
+        border: 2px solid #050811;
+        padding: 3px 10px;
+        margin-bottom: 8px;
     }
 
     .pulse-dot {
         width: 8px;
         height: 8px;
-        border-radius: 999px;
         background: #64748b;
     }
 
         .pulse-dot.進行中 {
             background: #22c55e;
-            box-shadow: 0 0 10px #22c55e;
         }
 
         .pulse-dot.中場暫停 {
             background: #f59e0b;
-            box-shadow: 0 0 10px #f59e0b;
         }
 
         .pulse-dot.已結束 {
@@ -567,29 +576,25 @@ onUnmounted(async () => {
     .main-title {
         margin: 0;
         font-size: clamp(24px, 3.2vw, 34px);
-        font-weight: 800;
-        letter-spacing: 0.03em;
-        background: linear-gradient(90deg, #ffffff 0%, #cbd5e1 100%);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
+        font-weight: 900;
+        color: #fef08a;
+        text-shadow: 3px 3px 0 #050811;
+        letter-spacing: 0.04em;
     }
 
     .event-banner {
-        display: inline-block;
-        margin-top: 12px;
-        padding: 7px 22px;
-        border-radius: 999px;
-        background: linear-gradient(135deg, rgba(14, 165, 233, 0.18), rgba(59, 130, 246, 0.14));
-        border: 1px solid rgba(56, 189, 248, 0.45);
+        margin-top: 10px;
+        padding: 6px 18px;
+        background: #0c4a6e;
+        border: 3px solid #050811;
+        box-shadow: 4px 4px 0 #050811;
         color: #bae6fd;
-        font-size: clamp(16px, 2vw, 21px);
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        box-shadow: 0 4px 18px rgba(14, 165, 233, 0.15);
+        font-size: clamp(15px, 1.9vw, 19px);
+        font-weight: 800;
     }
 
     .court-selector {
-        margin: 18px 0 14px;
+        margin: 16px 0 12px;
         display: flex;
         justify-content: center;
         align-items: center;
@@ -598,48 +603,38 @@ onUnmounted(async () => {
     }
 
     .selector-label {
-        font-size: 14px;
-        font-weight: 600;
-        color: #94a3b8;
+        font-size: 13px;
+        font-weight: 800;
+        color: #cbd5e1;
     }
 
     .select-board {
-        padding: 7px 16px;
-        font-size: 15px;
-        font-weight: 600;
-        border-radius: 10px;
-        background: #1e293b;
+        padding: 7px 14px;
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 800;
+        background: #0b1120;
         color: #f8fafc;
-        border: 1px solid rgba(148, 163, 184, 0.3);
-        outline: none;
+        border: 2px solid #34d399;
         cursor: pointer;
-        transition: border-color 0.2s ease, box-shadow 0.2s ease;
     }
 
-        .select-board:hover,
-        .select-board:focus {
-            border-color: #38bdf8;
-            box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
-        }
-
     .match-tag {
-        background: rgba(51, 65, 85, 0.75);
+        background: #0b1120;
         color: #cbd5e1;
-        border: 1px solid rgba(148, 163, 184, 0.2);
-        padding: 5px 11px;
-        border-radius: 8px;
-        font-size: 13px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        border: 2px solid #050811;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 800;
     }
 
     .swap-pill {
-        background: linear-gradient(135deg, #4f46e5, #6366f1);
+        background: #4f46e5;
         color: #eef2ff;
-        padding: 5px 12px;
-        border-radius: 999px;
-        font-size: 13px;
-        font-weight: 700;
-        box-shadow: 0 4px 12px rgba(79, 70, 229, 0.35);
+        border: 2px solid #050811;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 900;
     }
 
     .board-status-bar {
@@ -647,196 +642,175 @@ onUnmounted(async () => {
         justify-content: center;
         align-items: center;
         flex-wrap: wrap;
-        gap: 12px;
-        margin-top: 8px;
-        padding: 12px 16px;
-        border-radius: 16px;
-        background: rgba(2, 6, 23, 0.55);
-        border: 1px solid rgba(148, 163, 184, 0.12);
+        gap: 10px;
+        padding: 12px 14px;
+        background: #0f172a;
+        border: 3px solid #050811;
+        width: 100%;
+        box-sizing: border-box;
     }
 
     .status-pill {
-        padding: 6px 16px;
-        border-radius: 999px;
-        font-weight: 700;
-        font-size: 14px;
+        padding: 5px 14px;
+        border: 2px solid #050811;
+        font-weight: 900;
+        font-size: 13px;
         background: #334155;
         color: #e2e8f0;
-        letter-spacing: 0.03em;
     }
 
         .status-pill.進行中 {
-            background: linear-gradient(135deg, #16a34a, #22c55e);
-            color: #ffffff;
-            box-shadow: 0 4px 14px rgba(34, 197, 94, 0.35);
+            background: #16a34a;
+            color: #052e16;
         }
 
         .status-pill.中場暫停 {
-            background: linear-gradient(135deg, #d97706, #f59e0b);
-            color: #ffffff;
-            box-shadow: 0 4px 14px rgba(245, 158, 11, 0.3);
+            background: #d97706;
+            color: #fffbeb;
         }
 
         .status-pill.已結束 {
-            background: linear-gradient(135deg, #dc2626, #ef4444);
-            color: #ffffff;
-            box-shadow: 0 4px 14px rgba(239, 68, 68, 0.3);
+            background: #dc2626;
+            color: #fef2f2;
         }
 
     .set-indicator {
-        font-size: 15px;
-        font-weight: 600;
+        font-size: 14px;
+        font-weight: 800;
         color: #e2e8f0;
-        background: rgba(30, 41, 59, 0.9);
-        border: 1px solid rgba(148, 163, 184, 0.18);
-        padding: 6px 15px;
-        border-radius: 999px;
+        background: #1e293b;
+        border: 2px solid #050811;
+        padding: 5px 12px;
     }
 
         .set-indicator strong {
             color: #7dd3fc;
-            font-size: 16px;
         }
 
     .referee-badge {
-        font-size: 14px;
-        font-weight: 600;
+        font-size: 13px;
+        font-weight: 800;
         color: #e0e7ff;
-        background: rgba(49, 46, 129, 0.65);
-        border: 1px solid rgba(129, 140, 248, 0.45);
-        padding: 6px 15px;
-        border-radius: 999px;
+        background: #312e81;
+        border: 2px solid #050811;
+        padding: 5px 12px;
     }
 
     .board-timer {
-        font-size: 20px;
-        font-weight: 800;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        color: #fde047;
-        background: rgba(250, 204, 21, 0.1);
-        border: 1px solid rgba(250, 204, 21, 0.28);
-        padding: 4px 14px;
-        border-radius: 10px;
-        letter-spacing: 0.06em;
+        font-size: 18px;
+        font-weight: 900;
+        color: #facc15;
+        background: #080d18;
+        border: 2px solid #facc15;
+        padding: 4px 12px;
     }
 
     .scoreboard {
         display: flex;
         justify-content: center;
         align-items: stretch;
-        gap: 24px;
-        margin-top: 28px;
+        gap: 20px;
+        margin-top: 24px;
+    }
+
+    .px-panel {
+        background: #111827;
+        border: 3px solid #050811;
+        box-shadow: 6px 6px 0 #050811;
+        clip-path: polygon( 0 12px, 12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px) );
     }
 
     .team-card {
         flex: 1;
         min-width: 0;
-        background: linear-gradient(180deg, rgba(30, 41, 59, 0.92) 0%, rgba(15, 23, 42, 0.96) 100%);
-        padding: 24px 28px 30px;
-        border-radius: 22px;
-        border: 2px solid rgba(148, 163, 184, 0.16);
-        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+        padding: 20px 24px 26px;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        transition: transform 0.25s ease, border-color 0.25s ease, background 0.25s ease, box-shadow 0.25s ease;
     }
 
         .team-card.serving {
+            background: #0f2c23;
             border-color: #10b981;
-            background: linear-gradient(180deg, rgba(6, 78, 59, 0.92) 0%, rgba(6, 54, 42, 0.96) 100%);
-            box-shadow: 0 14px 36px rgba(16, 185, 129, 0.24), inset 0 0 0 1px rgba(52, 211, 153, 0.25);
-            transform: translateY(-2px);
         }
 
     .card-top-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        min-height: 30px;
+        min-height: 28px;
         gap: 8px;
     }
 
     .side-badge {
-        display: inline-block;
-        font-size: 12px;
-        font-weight: 700;
-        letter-spacing: 0.06em;
-        color: #94a3b8;
-        background: rgba(2, 6, 23, 0.65);
-        border: 1px solid rgba(148, 163, 184, 0.18);
-        padding: 4px 12px;
-        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 900;
+        padding: 3px 10px;
+        border: 2px solid #050811;
     }
 
+        .side-badge.a {
+            background: #2563eb;
+            color: #eff6ff;
+        }
+
+        .side-badge.b {
+            background: #d97706;
+            color: #fffbeb;
+        }
+
     .server-tag {
-        background: linear-gradient(135deg, #059669, #10b981);
-        color: #ffffff;
-        padding: 4px 12px;
-        border-radius: 999px;
-        font-size: 13px;
-        font-weight: 700;
-        box-shadow: 0 4px 12px rgba(16, 185, 129, 0.4);
+        background: #10b981;
+        color: #052e16;
+        border: 2px solid #050811;
+        padding: 3px 10px;
+        font-size: 12px;
+        font-weight: 900;
     }
 
     .team-name {
-        margin: 14px 0 8px;
+        margin: 14px 0 10px;
         font-size: clamp(22px, 2.8vw, 32px);
-        font-weight: 800;
-        color: #f1f5f9;
-        line-height: 1.25;
+        font-weight: 900;
+        color: #f8fafc;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
     }
 
     .score-frame {
-        margin-top: 8px;
-        padding: 12px 16px;
-        border-radius: 18px;
-        background: rgba(2, 6, 23, 0.52);
-        border: 1px solid rgba(148, 163, 184, 0.12);
+        padding: 14px 16px;
+        background: #080d18;
+        border: 3px solid #facc15;
     }
 
     .score-box {
-        font-size: clamp(76px, 11vw, 124px);
+        font-size: clamp(76px, 11vw, 120px);
         font-weight: 900;
         line-height: 1;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
         color: #facc15;
-        text-shadow: 0 6px 24px rgba(250, 204, 21, 0.25);
+        text-shadow: 4px 4px 0 #050811;
     }
 
     .vs-divider {
         display: flex;
-        flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 10px;
-        padding: 0 2px;
-    }
-
-    .vs-line {
-        width: 2px;
-        height: 44px;
-        background: linear-gradient(180deg, transparent, rgba(148, 163, 184, 0.4), transparent);
     }
 
     .vs-text {
-        font-size: 22px;
+        font-size: 20px;
         font-weight: 900;
-        letter-spacing: 0.12em;
-        color: #94a3b8;
-        background: rgba(30, 41, 59, 0.85);
-        border: 1px solid rgba(148, 163, 184, 0.2);
-        padding: 8px 10px;
-        border-radius: 10px;
+        color: #fde047;
+        background: #1e293b;
+        border: 3px solid #050811;
+        box-shadow: 4px 4px 0 #050811;
+        padding: 8px 12px;
     }
 
     @media (max-width: 780px) {
-        .board-container {
-            padding: 22px 18px 26px;
-            border-radius: 22px;
+        .px-board {
+            padding: 20px 14px 24px;
         }
 
         .fullscreen-btn {
@@ -847,23 +821,7 @@ onUnmounted(async () => {
         .scoreboard {
             flex-direction: column;
             gap: 14px;
-            margin-top: 20px;
-        }
-
-        .vs-divider {
-            flex-direction: row;
-            gap: 12px;
-        }
-
-        .vs-line {
-            width: 56px;
-            height: 2px;
-            background: linear-gradient(90deg, transparent, rgba(148, 163, 184, 0.4), transparent);
-        }
-
-        .vs-text {
-            font-size: 16px;
-            padding: 4px 12px;
+            margin-top: 18px;
         }
     }
 </style>

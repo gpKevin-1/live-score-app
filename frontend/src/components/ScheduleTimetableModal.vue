@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 
 const props = defineProps({
       open: { type: Boolean, default: false },
@@ -20,10 +20,18 @@ const emit = defineEmits([
 ])
 
 const hubUrl = import.meta.env.VITE_HUB_URL || 'http://localhost:5190/scoreHub'
-const apiBaseUrl = hubUrl.replace(/\/scoreHub\/?$/i, '')
+const apiBaseUrl = String(hubUrl)
+      .replace(/\/scoreHub\/?$/i, '')
+      .replace(/\/+$/, '')
 const STORAGE_TIMETABLE_KEY = 'tournament_saved_timetables_v1'
 
-const timetableCourtCount = ref(props.defaultCourtCount || 4)
+const clampCourtCount = (val) => {
+      const n = Number(val)
+      if (!Number.isFinite(n)) return 4
+      return Math.max(1, Math.min(8, Math.floor(n)))
+}
+
+const timetableCourtCount = ref(clampCourtCount(props.defaultCourtCount))
 const startTimeStr = ref('09:00')
 const matchDurationMin = ref(25)
 const bufferMin = ref(5)
@@ -39,11 +47,33 @@ const savedSnapshotMeta = ref(null)
 const loadedSavedSnapshot = ref(null)
 const fallbackAllSnapshot = ref(null)
 
+const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && props.open) {
+        emit('close')
+      }
+}
+
+watch(
+      () => props.open,
+      (isOpen) => {
+        if (isOpen) {
+          window.addEventListener('keydown', handleKeyDown)
+        } else {
+          window.removeEventListener('keydown', handleKeyDown)
+        }
+      },
+      { immediate: true }
+)
+
+onBeforeUnmount(() => {
+      window.removeEventListener('keydown', handleKeyDown)
+})
+
 watch(
       () => props.defaultCourtCount,
       (val) => {
         if (!loadedSavedSnapshot.value && val && val >= 1 && val <= 8) {
-          timetableCourtCount.value = val
+          timetableCourtCount.value = clampCourtCount(val)
         }
       }
 )
@@ -86,8 +116,9 @@ const normalizeSnapshot = (raw) => {
       if (!rows || rows.length === 0) return null
 
       const settings = raw.settings || raw.Settings || {}
-      const courtCountVal =
-        Number(raw.courtCount ?? raw.CourtCount ?? settings.courtCount ?? 4) || 4
+      const courtCountVal = clampCourtCount(
+        raw.courtCount ?? raw.CourtCount ?? settings.courtCount ?? 4
+      )
       const startTimeVal =
         raw.startTime ?? raw.StartTime ?? settings.startTime ?? '09:00'
       const durationVal =
@@ -110,11 +141,11 @@ const normalizeSnapshot = (raw) => {
 
       return {
         rows,
-        courtCount: Math.max(1, Math.min(8, courtCountVal)),
+        courtCount: courtCountVal,
         startTime: startTimeVal,
-        matchDurationMin: durationVal,
-        bufferMin: bufferVal,
-        restSlotsRequired: restVal,
+        matchDurationMin: Math.max(5, durationVal),
+        bufferMin: Math.max(0, Number.isFinite(bufferVal) ? bufferVal : 5),
+        restSlotsRequired: Math.max(0, Number.isFinite(restVal) ? restVal : 1),
         updatedAtLabel: rawUpdated
           ? String(rawUpdated).includes('T')
             ? new Date(rawUpdated).toLocaleString('zh-TW', { hour12: false })
@@ -164,11 +195,27 @@ const drawnCategories = computed(() => {
 
 const normalizeName = (name) => String(name || '').trim().toLowerCase()
 
+const isPlaceholderSeedName = (name) => {
+      const s = String(name || '').trim()
+      if (!s) return true
+      return (
+        /^[A-Za-z0-9一-龥]+\s*組\s*第\s*\d+\s*名$/i.test(s) ||
+        /^[A-Za-z0-9一-龥]+\s*組\s*第一$/i.test(s) ||
+        /^複賽\s*\d+\s*(勝方|負方|敗方)?$/i.test(s) ||
+        /^(種子|輪空|BYE|TBD|待定)$/i.test(s)
+      )
+}
+
 const extractParticipantKeys = (teamName) => {
       const raw = String(teamName || '').trim()
       if (!raw) return []
 
-      const keys = new Set([raw.toLowerCase()])
+      const lower = raw.toLowerCase()
+      if (isPlaceholderSeedName(raw)) {
+        return [lower]
+      }
+
+      const keys = new Set([lower])
       const parts = raw
         .split(/[\/／&+、,，和與\-—–()（）\[\]\s]+/)
         .map((s) => s.trim())
@@ -215,8 +262,17 @@ const buildStagePairKey = (cat, stageCode, teamA, teamB) => {
       if (!a || !b) return ''
       const sorted = [a, b].sort().join('__vs__')
       const categoryKey = normalizeName(cat) || '*'
-      const stageKey = stageCode || 'PRELIM'
+      const stageKey = String(stageCode || 'PRELIM').trim().toUpperCase()
       return `${categoryKey}::${stageKey}::${sorted}`
+}
+
+const buildStagePairFallbackKeys = (cat, stageCode, teamA, teamB) => {
+      const keys = new Set()
+      const exactKey = buildStagePairKey(cat, stageCode, teamA, teamB)
+      const ungroupedKey = buildStagePairKey('', stageCode, teamA, teamB)
+      if (exactKey) keys.add(exactKey)
+      if (ungroupedKey) keys.add(ungroupedKey)
+      return keys
 }
 
 const finishedHistoryIndex = computed(() => {
@@ -232,8 +288,7 @@ const finishedHistoryIndex = computed(() => {
         const catKey = normalizeName(cat) || '*'
         const stageCode = resolveHistoryStageCode(rec)
 
-        const pairKey = buildStagePairKey(cat, stageCode, teamA, teamB)
-        if (pairKey) {
+        for (const pairKey of buildStagePairFallbackKeys(cat, stageCode, teamA, teamB)) {
           finishedPairKeys.add(pairKey)
         }
 
@@ -258,6 +313,52 @@ const finishedHistoryIndex = computed(() => {
       }
 })
 
+const isCategoryPrelimCompleted = (categoryName) => {
+      const cat = String(categoryName || '').trim()
+      if (!cat) return false
+      const cfg = props.drawConfigs?.[cat]
+      const prelimMatches = Array.isArray(cfg?.matches) ? cfg.matches : []
+      if (prelimMatches.length === 0) {
+        return Array.isArray(cfg?.playoffMatches) && cfg.playoffMatches.length > 0
+      }
+
+      const { finishedPairKeys } = finishedHistoryIndex.value
+      return prelimMatches.every((m) => {
+        const pairKeys = buildStagePairFallbackKeys(cat, 'PRELIM', m?.teamA, m?.teamB)
+        return Array.from(pairKeys).some((key) => finishedPairKeys.has(key))
+      })
+}
+
+const getPlayoffCodeLabel = (cell) => {
+      const raw = String(cell?.poolName || cell?.round || '').trim()
+      const m = raw.match(/複賽\s*\d+/)
+      return m ? m[0].replace(/\s+/g, '') : (raw || '複賽')
+}
+
+const shouldRevealPlayoffTeams = (cell) => {
+      if (!cell || cell.stageCode !== 'PLAYOFF') return true
+      const cat = cell.eventCategory || ''
+      if (!isCategoryPrelimCompleted(cat)) return false
+
+      const teamA = String(cell.teamA || '').trim()
+      const teamB = String(cell.teamB || '').trim()
+      if (!teamA || !teamB) return false
+      if (isPlaceholderSeedName(teamA) || isPlaceholderSeedName(teamB)) return false
+      return true
+}
+
+const getCellMatchupDisplay = (cell) => {
+      if (!cell) return ''
+      if (cell.stageCode !== 'PLAYOFF') {
+        return `${cell.teamA || ''} VS ${cell.teamB || ''}`
+      }
+      const code = getPlayoffCodeLabel(cell)
+      if (!shouldRevealPlayoffTeams(cell)) {
+        return `${code}（初賽完賽後公布）`
+      }
+      return `${code}：${cell.teamA} VS ${cell.teamB}`
+}
+
 const evaluateMatchHistoryStatus = (match, categoryName) => {
       const cat = match?.eventCategory || categoryName || ''
       const catKey = normalizeName(cat) || '*'
@@ -271,19 +372,22 @@ const evaluateMatchHistoryStatus = (match, categoryName) => {
       const { finishedPairKeys, finishedPlayerKeysByCat } =
         finishedHistoryIndex.value
 
-      const exactStagePairKey = buildStagePairKey(
+      const pairKeys = buildStagePairFallbackKeys(
         cat,
         matchStage,
         match?.teamA,
         match?.teamB
       )
-      const isFinishedMatch = Boolean(
-        exactStagePairKey && finishedPairKeys.has(exactStagePairKey)
-      )
+      const isFinishedMatch = Array.from(pairKeys).some((key) => finishedPairKeys.has(key))
 
       const keys = getMatchParticipantKeys(match)
       const catPlayerSet = finishedPlayerKeysByCat.get(catKey)
-      const hasFinishedPlayer = keys.some((k) => catPlayerSet && catPlayerSet.has(k))
+      const ungroupedPlayerSet = finishedPlayerKeysByCat.get('*')
+      const hasFinishedPlayer = keys.some(
+        (k) =>
+          (catPlayerSet && catPlayerSet.has(k)) ||
+          (ungroupedPlayerSet && ungroupedPlayerSet.has(k))
+      )
 
       return {
         isFinishedMatch,
@@ -316,6 +420,36 @@ const resolveRoundCode = (match, stageCode, fallbackIdx = 0) => {
       return Math.max(1, fallbackIdx + 1)
 }
 
+// 輔助：將陣列依 key 分桶後，做 Round-Robin 交錯（A1, B1, C1, D1, A2, B2...）
+const interleaveByBucketKey = (items, getKey) => {
+      if (!Array.isArray(items) || items.length <= 1) return [...(items || [])]
+
+      const bucketsMap = new Map()
+      for (const item of items) {
+        const key = String(getKey(item) || 'DEFAULT').trim() || 'DEFAULT'
+        if (!bucketsMap.has(key)) {
+          bucketsMap.set(key, [])
+        }
+        bucketsMap.get(key).push(item)
+      }
+
+      const buckets = Array.from(bucketsMap.values())
+      const interleaved = []
+      let hasRemaining = true
+
+      while (hasRemaining) {
+        hasRemaining = false
+        for (let i = 0; i < buckets.length; i++) {
+          if (buckets[i].length > 0) {
+            hasRemaining = true
+            interleaved.push(buckets[i].shift())
+          }
+        }
+      }
+
+      return interleaved
+}
+
 const orderedMatches = computed(() => {
       const map = props.drawConfigs || {}
       const targetCategories =
@@ -332,14 +466,19 @@ const orderedMatches = computed(() => {
         const prelimItems = rawPrelim.map((m, idx) => {
           const historyStatus = evaluateMatchHistoryStatus(m, cat)
           const stageCode = resolveStageCode(m, false)
+          const poolKey = String(
+            m?.poolName || m?.poolId || m?.bracketCode || 'DEFAULT'
+          ).trim() || 'DEFAULT'
+
           return {
             ...m,
             eventCategory: m.eventCategory || cat,
+            poolName: m.poolName || poolKey,
             stageType: stageCode === 'PLAYOFF' ? 'playoff' : 'prelim',
             stageCode,
             roundCode: 0,
             playoffRoundNumber: 0,
-            bracketCode: m.bracketCode || m.poolId || '',
+            bracketCode: m.bracketCode || m.poolId || poolKey,
             categoryOrder: catIdx + 1,
             orderIndex: idx + 1,
             participantKeys: getMatchParticipantKeys(m),
@@ -347,6 +486,15 @@ const orderedMatches = computed(() => {
             hasFinishedPlayer: historyStatus.hasFinishedPlayer
           }
         })
+
+        // 關鍵修正：同一個 eventCategory 內，先依各循環組別（A組、B組、C組、D組）交錯
+        const interleavedPrelimItems = interleaveByBucketKey(
+          prelimItems,
+          (m) => m.poolName || m.poolId || m.bracketCode || 'DEFAULT'
+        ).map((item, idx) => ({
+          ...item,
+          orderIndex: idx + 1
+        }))
 
         const playoffItems = rawPlayoff
           .map((m, idx) => {
@@ -382,10 +530,10 @@ const orderedMatches = computed(() => {
           })
           .map((item, idx) => ({
             ...item,
-            orderIndex: prelimItems.length + idx + 1
+            orderIndex: interleavedPrelimItems.length + idx + 1
           }))
 
-        return [...prelimItems, ...playoffItems]
+        return [...interleavedPrelimItems, ...playoffItems]
       })
 
       const result = []
@@ -412,7 +560,7 @@ const orderedMatches = computed(() => {
 })
 
 const courtHeaders = computed(() => {
-      const count = Math.max(1, Math.min(8, Number(timetableCourtCount.value) || 4))
+      const count = clampCourtCount(timetableCourtCount.value)
       return Array.from({ length: count }, (_, i) => {
         const matchedCourt = Array.isArray(props.courts) ? props.courts[i] : null
         return {
@@ -480,7 +628,7 @@ const computedTimetableResult = computed(() => {
         item,
         currentSlotIdx,
         prelimCategoriesInCurrentSlot,
-        playoffCategoriesInCurrentSlot
+        playoffRoundsInCurrentSlot
       ) => {
         const cat = item.eventCategory
 
@@ -499,8 +647,11 @@ const computedTimetableResult = computed(() => {
             return false
           }
 
-          if (playoffCategoriesInCurrentSlot.has(cat)) {
-            return false
+          const roundsInSlot = playoffRoundsInCurrentSlot.get(cat)
+          if (roundsInSlot) {
+            for (const r of roundsInSlot) {
+              if (r !== roundCode) return false
+            }
           }
 
           for (const [key, prevLastSlot] of lastPlayoffRoundSlotMap.entries()) {
@@ -520,51 +671,67 @@ const computedTimetableResult = computed(() => {
       while (pending.length > 0 && slotIdx < maxSlots) {
         const busyKeysInSlot = new Set()
         const prelimCategoriesInSlot = new Set()
-        const playoffCategoriesInSlot = new Set()
+        const playoffRoundsInSlot = new Map()
+        const usedPoolsInSlot = new Set()
         const cells = Array.from({ length: cols }, () => null)
 
         for (let c = 0; c < cols; c++) {
-          let chosenIdx = pending.findIndex((item) => {
+          const matchCriteria = (item, ignoreRestGap, ignorePoolDup) => {
             if (
               !canScheduleItemInSlot(
                 item,
                 slotIdx,
                 prelimCategoriesInSlot,
-                playoffCategoriesInSlot
+                playoffRoundsInSlot
               )
             ) {
               return false
             }
+
+            const poolKey = `${item.eventCategory}::${item.poolName || 'DEFAULT'}`
+            if (!ignorePoolDup && item.stageCode === 'PRELIM' && usedPoolsInSlot.has(poolKey)) {
+              return false
+            }
+
             const keys = item.participantKeys || []
             const hasSameSlotConflict = keys.some((k) => busyKeysInSlot.has(k))
             if (hasSameSlotConflict) return false
+
+            if (ignoreRestGap) return true
 
             const tooSoon = keys.some((k) => {
               const prevSlot = lastPlayedSlotByKey.get(k)
               return prevSlot !== undefined && slotIdx - prevSlot <= restGap
             })
             return !tooSoon
-          })
+          }
 
+          // 第 1 優先：不撞人、滿足休息間隔、且同一時段盡量不重複同循環組別
+          let chosenIdx = pending.findIndex((item) => matchCriteria(item, false, false))
           let backToBackFlag = false
 
+          // 第 2 優先：允許同循環組別補位，但仍滿足休息間隔
           if (chosenIdx === -1) {
-            chosenIdx = pending.findIndex((item) => {
-              if (
-                !canScheduleItemInSlot(
-                  item,
-                  slotIdx,
-                  prelimCategoriesInSlot,
-                  playoffCategoriesInSlot
-                )
-              ) {
-                return false
-              }
-              const keys = item.participantKeys || []
-              return !keys.some((k) => busyKeysInSlot.has(k))
-            })
+            chosenIdx = pending.findIndex((item) => matchCriteria(item, false, true))
+          }
+
+          // 第 3 優先：不撞同場選手，但放寬休息間隔（標記連續排賽提醒）
+          if (chosenIdx === -1) {
+            chosenIdx = pending.findIndex((item) => matchCriteria(item, true, false))
             if (chosenIdx !== -1) {
-              backToBackFlag = true
+              const keys = pending[chosenIdx]?.participantKeys || []
+              const hasPrevSlot = keys.some((k) => lastPlayedSlotByKey.has(k))
+              if (hasPrevSlot) backToBackFlag = true
+            }
+          }
+
+          // 第 4 優先：最後保底，只要不撞同場選手就排入
+          if (chosenIdx === -1) {
+            chosenIdx = pending.findIndex((item) => matchCriteria(item, true, true))
+            if (chosenIdx !== -1) {
+              const keys = pending[chosenIdx]?.participantKeys || []
+              const hasPrevSlot = keys.some((k) => lastPlayedSlotByKey.has(k))
+              if (hasPrevSlot) backToBackFlag = true
             }
           }
 
@@ -577,14 +744,20 @@ const computedTimetableResult = computed(() => {
             }
 
             if (picked.stageCode === 'PRELIM') {
+              usedPoolsInSlot.add(`${picked.eventCategory}::${picked.poolName || 'DEFAULT'}`)
               prelimCategoriesInSlot.add(picked.eventCategory)
               const prevLast = lastPrelimSlotByCategory.get(picked.eventCategory)
               if (prevLast === undefined || slotIdx > prevLast) {
                 lastPrelimSlotByCategory.set(picked.eventCategory, slotIdx)
               }
             } else if (picked.stageCode === 'PLAYOFF') {
-              playoffCategoriesInSlot.add(picked.eventCategory)
-              const roundKey = `${picked.eventCategory}::round_${picked.roundCode || 1}`
+              const roundCode = picked.roundCode || 1
+              if (!playoffRoundsInSlot.has(picked.eventCategory)) {
+                playoffRoundsInSlot.set(picked.eventCategory, new Set())
+              }
+              playoffRoundsInSlot.get(picked.eventCategory).add(roundCode)
+
+              const roundKey = `${picked.eventCategory}::round_${roundCode}`
               const prevRoundLast = lastPlayoffRoundSlotMap.get(roundKey)
               if (prevRoundLast === undefined || slotIdx > prevRoundLast) {
                 lastPlayoffRoundSlotMap.set(roundKey, slotIdx)
@@ -619,9 +792,56 @@ const computedTimetableResult = computed(() => {
         rows,
         backToBackWarningCount,
         byeSlotCount,
-        finishedMatchCount
+        finishedMatchCount,
+        missingHistoryMatches: 0
       }
 })
+
+const historyMatchesSnapshotCell = (historyRecord, cell) => {
+      if (!historyRecord || !cell) return false
+
+      const historyCategory = normalizeName(historyRecord.eventCategory)
+      const cellCategory = normalizeName(cell.eventCategory)
+      if (historyCategory && cellCategory && historyCategory !== cellCategory) {
+        return false
+      }
+
+      const historyStage = resolveHistoryStageCode(historyRecord)
+      const cellStage = resolveStageCode(
+        cell,
+        cell?.stageCode === 'PLAYOFF' || cell?.stageType === 'playoff'
+      )
+      const historyPairKey = buildStagePairKey(
+        '',
+        historyStage,
+        historyRecord.teamA,
+        historyRecord.teamB
+      )
+      const cellPairKey = buildStagePairKey('', cellStage, cell.teamA, cell.teamB)
+      return Boolean(historyPairKey && cellPairKey && historyPairKey === cellPairKey)
+}
+
+const countMissingHistoryMatches = (rows) => {
+      const cells = (Array.isArray(rows) ? rows : [])
+        .flatMap((row) => (Array.isArray(row?.cells) ? row.cells : []))
+        .filter(Boolean)
+      const selectedCategory = normalizeName(selectedCategoryFilter.value)
+      const historyList = Array.isArray(props.matchHistory) ? props.matchHistory : []
+
+      return historyList.filter((historyRecord) => {
+        if (!historyRecord?.teamA || !historyRecord?.teamB) return false
+        const historyCategory = normalizeName(historyRecord.eventCategory)
+        if (
+          selectedCategory &&
+          selectedCategory !== 'all' &&
+          historyCategory &&
+          historyCategory !== selectedCategory
+        ) {
+          return false
+        }
+        return !cells.some((cell) => historyMatchesSnapshotCell(historyRecord, cell))
+      }).length
+}
 
 const activeReadOnlyRows = computed(() => {
       if (loadedSavedSnapshot.value?.rows?.length) {
@@ -646,6 +866,7 @@ const timetableResult = computed(() => {
         let backToBackWarningCount = 0
         let byeSlotCount = 0
         let finishedMatchCount = 0
+        const missingHistoryMatches = countMissingHistoryMatches(rawRows)
 
         const enrichedRows = rawRows.map((r, rIdx) => {
           const cells = Array.isArray(r.cells) ? r.cells : []
@@ -679,7 +900,8 @@ const timetableResult = computed(() => {
           rows: enrichedRows,
           backToBackWarningCount,
           byeSlotCount,
-          finishedMatchCount
+          finishedMatchCount,
+          missingHistoryMatches
         }
       }
 
@@ -777,7 +999,7 @@ const loadSavedTimetableFromDb = async () => {
         }
 
         if (!props.readOnlySchedule && props.defaultCourtCount) {
-          timetableCourtCount.value = props.defaultCourtCount
+          timetableCourtCount.value = clampCourtCount(props.defaultCourtCount)
         }
       } finally {
         isLoadingSaved.value = false
@@ -813,17 +1035,17 @@ const saveTimetableToDb = async () => {
       const payload = {
         timetableKey: key,
         categoryFilter: selectedCategoryFilter.value,
-        courtCount: Number(timetableCourtCount.value) || 4,
+        courtCount: clampCourtCount(timetableCourtCount.value),
         startTime: startTimeStr.value || '09:00',
-        matchDurationMin: Number(matchDurationMin.value) || 25,
-        bufferMin: Number(bufferMin.value) || 0,
-        restSlotsRequired: Number(restSlotsRequired.value) || 0,
+        matchDurationMin: Math.max(5, Number(matchDurationMin.value) || 25),
+        bufferMin: Math.max(0, Number(bufferMin.value) || 0),
+        restSlotsRequired: Math.max(0, Number(restSlotsRequired.value) || 0),
         settings: {
-          courtCount: Number(timetableCourtCount.value) || 4,
+          courtCount: clampCourtCount(timetableCourtCount.value),
           startTime: startTimeStr.value || '09:00',
-          matchDurationMin: Number(matchDurationMin.value) || 25,
-          bufferMin: Number(bufferMin.value) || 0,
-          restSlotsRequired: Number(restSlotsRequired.value) || 0,
+          matchDurationMin: Math.max(5, Number(matchDurationMin.value) || 25),
+          bufferMin: Math.max(0, Number(bufferMin.value) || 0),
+          restSlotsRequired: Math.max(0, Number(restSlotsRequired.value) || 0),
           categoryFilter: selectedCategoryFilter.value
         },
         rows: timetableRows.value,
@@ -940,18 +1162,19 @@ const exportTimetableImage = () => {
 
         const measureCanvas = document.createElement('canvas')
         const mCtx = measureCanvas.getContext('2d')
+        if (!mCtx) throw new Error('無法初始化 Canvas 測量環境')
         mCtx.font = 'bold 13px sans-serif'
 
         const rowHeights = rows.map((r) => {
           let maxNeeded = minRowHeight
           for (const cell of r.cells) {
             if (!cell) continue
-            const pairText = `${cell.teamA} VS ${cell.teamB}`
+            const pairText = getCellMatchupDisplay(cell)
             const pairLines = wrapTextLines(mCtx, pairText, courtColWidth - 24)
             const stageTag = cell.stageCode === 'PLAYOFF' ? '【複賽】' : ''
             const metaLines = wrapTextLines(
               mCtx,
-              `${stageTag}${cell.eventCategory} · ${cell.poolName}`,
+              `${stageTag}${cell.eventCategory || ''} · ${getPlayoffCodeLabel(cell)}`,
               courtColWidth - 24
             )
             const needed = 22 + metaLines.length * 17 + pairLines.length * 19 + 18
@@ -970,6 +1193,7 @@ const exportTimetableImage = () => {
         canvas.width = totalWidth * dpr
         canvas.height = totalHeight * dpr
         const ctx = canvas.getContext('2d')
+        if (!ctx) throw new Error('無法初始化 Canvas 繪圖環境')
         ctx.scale(dpr, dpr)
 
         ctx.fillStyle = '#f8fafc'
@@ -1093,7 +1317,7 @@ const exportTimetableImage = () => {
             const tagPrefix = isPlayoff ? '🏅複賽・' : ''
             const metaLines = wrapTextLines(
               ctx,
-              `${tagPrefix}${cell.eventCategory} · ${cell.poolName}`,
+              `${tagPrefix}${cell.eventCategory || ''} · ${getPlayoffCodeLabel(cell)}`,
               courtColWidth - 28
             )
             let textY = currentY + 22
@@ -1106,7 +1330,7 @@ const exportTimetableImage = () => {
             ctx.font = 'bold 13px sans-serif'
             const pairLines = wrapTextLines(
               ctx,
-              `${cell.teamA} VS ${cell.teamB}`,
+              getCellMatchupDisplay(cell),
               courtColWidth - 28
             )
             for (const pl of pairLines) {
@@ -1132,7 +1356,7 @@ const exportTimetableImage = () => {
 
         const link = document.createElement('a')
         const safeCat = catLabel.replace(/[\\/:*?"<>|]/g, '_')
-        link.download = `賽程時間表_${safeCat}_${startTimeStr.value.replace(
+        link.download = `賽程時間表_${safeCat}_${String(startTimeStr.value || '0900').replace(
           ':',
           ''
         )}.png`
@@ -1140,7 +1364,8 @@ const exportTimetableImage = () => {
         link.click()
       } catch (err) {
         console.error('匯出賽程時間表圖片失敗:', err)
-        alert('匯出圖片失敗，請稍後再試。')
+        saveBannerType.value = 'error'
+        saveBanner.value = '❌ 匯出圖片失敗，請稍後再試。'
       } finally {
         isExportingImage.value = false
       }
@@ -1159,10 +1384,10 @@ const exportTimetableImage = () => {
                         <h2>📅 大會賽程時間表</h2>
                         <p>
                             <template v-if="readOnlySchedule">
-                                檢視與派發已儲存的賽程時間表（含複賽最新名單，不在此重新排程）
+                                檢視與派發已儲存的賽程時間表（複賽於初賽完賽後自動顯示晉級名單）
                             </template>
                             <template v-else>
-                                依各組預賽循環與複賽輪次自動錯開同隊與同組複賽，並可儲存至資料庫或匯出圖片
+                                依各組循環輪轉交錯排程，並自動錯開同隊與同組跨輪複賽，複賽在初賽完賽前僅顯示編號
                             </template>
                         </p>
                     </div>
@@ -1271,6 +1496,9 @@ const exportTimetableImage = () => {
                     <span v-if="timetableResult.finishedMatchCount > 0" class="info-pill">
                         已完賽鎖定：<strong>{{ timetableResult.finishedMatchCount }}</strong> 場
                     </span>
+                    <span v-if="timetableResult.missingHistoryMatches > 0" class="warn-pill">
+                        ⚠️ 快照未包含歷史完賽：<strong>{{ timetableResult.missingHistoryMatches }}</strong> 場
+                    </span>
                     <span v-if="timetableResult.byeSlotCount > 0" class="info-pill">
                         輪空/間隔保留格：<strong>{{ timetableResult.byeSlotCount }}</strong> 格
                     </span>
@@ -1281,6 +1509,12 @@ const exportTimetableImage = () => {
 
                 <div v-if="isLoadingSaved && readOnlySchedule" class="empty-timetable">
                     正在載入已儲存的時間表...
+                </div>
+
+                <div v-else-if="!isLoadingSaved && readOnlySchedule && timetableResult.missingHistoryMatches > 0"
+                     class="warn-pill history-missing-notice">
+                    ⚠️ 有 {{ timetableResult.missingHistoryMatches }} 筆歷史完賽紀錄不在目前儲存的時間表快照中，
+                    可能是快照儲存時間早於完賽時間；請以歷史紀錄為準。
                 </div>
 
                 <div v-else-if="timetableRows.length === 0" class="empty-timetable">
@@ -1321,11 +1555,11 @@ const exportTimetableImage = () => {
                                     <div v-else
                                          class="slot-card"
                                          :class="{
-                      'is-playoff':
-                        cell.stageCode === 'PLAYOFF' && !cell.isFinishedMatch,
-                      'is-b2b': cell.isBackToBack && !cell.isFinishedMatch,
-                      'is-finished-locked': cell.isFinishedMatch
-                    }">
+                         'is-playoff':
+                           cell.stageCode === 'PLAYOFF' && !cell.isFinishedMatch,
+                         'is-b2b': cell.isBackToBack && !cell.isFinishedMatch,
+                         'is-finished-locked': cell.isFinishedMatch
+                       }">
                                         <div class="slot-card-top">
                                             <span class="cat-tag"
                                                   :class="{ 'playoff-cat-tag': cell.stageCode === 'PLAYOFF' }">
@@ -1334,13 +1568,24 @@ const exportTimetableImage = () => {
                                                 </template>
                                                 {{ cell.eventCategory }}
                                             </span>
-                                            <span class="pool-tag">{{ cell.poolName }}</span>
+                                            <span class="pool-tag">{{ getPlayoffCodeLabel(cell) }}</span>
                                         </div>
 
                                         <div class="slot-teams">
-                                            <strong>{{ cell.teamA }}</strong>
-                                            <span class="vs">VS</span>
-                                            <strong>{{ cell.teamB }}</strong>
+                                            <template v-if="cell.stageCode === 'PLAYOFF'">
+                                                <span class="playoff-code-only">{{ getPlayoffCodeLabel(cell) }}</span>
+                                                <span v-if="shouldRevealPlayoffTeams(cell)" class="playoff-revealed-teams">
+                                                    ：<strong>{{ cell.teamA }}</strong>
+                                                    <span class="vs">VS</span>
+                                                    <strong>{{ cell.teamB }}</strong>
+                                                </span>
+                                                <span v-else class="playoff-pending-hint">（初賽完賽後公布）</span>
+                                            </template>
+                                            <template v-else>
+                                                <strong>{{ cell.teamA }}</strong>
+                                                <span class="vs">VS</span>
+                                                <strong>{{ cell.teamB }}</strong>
+                                            </template>
                                         </div>
 
                                         <div v-if="cell.isFinishedMatch" class="finished-lock-note">
@@ -1352,17 +1597,19 @@ const exportTimetableImage = () => {
 
                                         <div v-if="allowDispatch" class="slot-actions">
                                             <button @click="handleDispatchToAssignedCourt(cell, courtHeaders[cIdx])"
-                                                    :disabled="isCellLocked(cell)"
+                                                    :disabled="isCellLocked(cell) || (cell.stageCode === 'PLAYOFF' && !shouldRevealPlayoffTeams(cell))"
                                                     class="btn-mini-go"
                                                     type="button">
                                                 {{
                           isCellLocked(cell)
                             ? '已完賽鎖定'
-                            : `⚡ 帶入 ${courtHeaders[cIdx].shortLabel}`
+                            : (cell.stageCode === 'PLAYOFF' && !shouldRevealPlayoffTeams(cell))
+                              ? '待初賽完賽'
+                              : `⚡ 帶入 ${courtHeaders[cIdx].shortLabel}`
                                                 }}
                                             </button>
                                             <button @click="handleAddToQueue(cell)"
-                                                    :disabled="isCellLocked(cell)"
+                                                    :disabled="isCellLocked(cell) || (cell.stageCode === 'PLAYOFF' && !shouldRevealPlayoffTeams(cell))"
                                                     class="btn-mini-q"
                                                     type="button">
                                                 +等待區
@@ -1448,11 +1695,6 @@ const exportTimetableImage = () => {
             background: #1d4ed8;
         }
 
-        .btn-save-db:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-        }
-
     .btn-export {
         background: #0f766e;
         color: #ffffff;
@@ -1468,11 +1710,6 @@ const exportTimetableImage = () => {
             background: #0d9488;
         }
 
-        .btn-export:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-        }
-
     .btn-close {
         background: #f1f5f9;
         color: #334155;
@@ -1482,6 +1719,11 @@ const exportTimetableImage = () => {
         font-weight: bold;
         font-size: 13px;
         cursor: pointer;
+    }
+
+    button:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
     }
 
     .saved-meta-bar {
@@ -1510,6 +1752,12 @@ const exportTimetableImage = () => {
             background: #fef3c7;
             color: #92400e;
             border: 1px solid #fcd34d;
+        }
+
+        .save-banner.error {
+            background: #fef2f2;
+            color: #991b1b;
+            border: 1px solid #fca5a5;
         }
 
     .settings-bar {
@@ -1733,6 +1981,17 @@ const exportTimetableImage = () => {
         line-height: 1.35;
         color: #0f172a;
         word-break: break-word;
+    }
+
+    .playoff-code-only {
+        font-weight: 800;
+        color: #5b21b6;
+    }
+
+    .playoff-pending-hint {
+        font-size: 11px;
+        color: #64748b;
+        margin-left: 4px;
     }
 
     .vs {

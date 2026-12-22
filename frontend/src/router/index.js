@@ -4,6 +4,7 @@ import BoardView from '../views/BoardView.vue'
 import ManagerView from '../views/ManagerView.vue'
 import RegistrationHomeView from '../views/RegistrationHomeView.vue'
 import MatchDrawView from '../views/MatchDrawView.vue'
+import QuickReportView from '../views/QuickReportView.vue'
 
 const router = createRouter({
     history: createWebHistory(import.meta.env.BASE_URL),
@@ -32,6 +33,11 @@ const router = createRouter({
             path: '/draw',        // 賽程分組與抽籤設定網址: http://localhost:5173/draw
             name: 'draw',
             component: MatchDrawView
+        },
+        {
+            path: '/report',      // 裁判完賽快速回報網址: http://localhost:5173/report
+            name: 'report',
+            component: QuickReportView
         },
         {
             path: '/',            // 預設首頁可以直接導向管理者端

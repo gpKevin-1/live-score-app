@@ -10,9 +10,9 @@
 - 後端固定使用：`backend/`
 - 根目錄不包含目前執行中的前端程式；前端程式與設定均位於 `frontend/`。
 
-## 目前目錄結構
+## 目前實際目錄結構
 
-以下結構依目前專案檔案整理；`.git`、`.vs`、`node_modules`、`bin`、`obj`、`dist` 與 `coverage` 等工具或產生資料夾未列出。
+以下結構依目前專案檔案整理；`.git`、`.vs`、`node_modules`、`bin`、`obj`、`dist` 與 `coverage` 等工具或產生資料夾未列出。根目錄目前未列入前端執行所需的 `package.json`、`src/` 或 `vite.config.js`，實際前端設定全部位於 `frontend/`。
 
 ```text
 LiveScoreApp/
@@ -113,4 +113,4 @@ npm run dev
 - 修改前端功能時，請固定修改 `frontend/`。
 - 修改後端功能時，請固定修改 `backend/`。
 - `.github/copilot-instructions.md` 為專案修改規範，內容要求主要執行版本使用 `frontend/` 與 `backend/`。
-- 根目錄目前主要放置專案文件、工具設定與說明檔，不是前端執行入口。
+- 根目錄目前主要放置專案文件、工具設定與說明檔，不是前端執行入口；目前掃描到的主要根目錄檔案為 `.gitignore`、`explane.txt`、`folder.md` 與 `README.md`。

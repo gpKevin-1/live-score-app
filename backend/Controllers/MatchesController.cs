@@ -179,10 +179,7 @@ public class MatchesController : ControllerBase
         await cmd.ExecuteNonQueryAsync();
     }
 
-    private static string FormatMatchIdByNumber(int num)
-    {
-        return num < 10 ? $"match_0{num}" : $"match_{num}";
-    }
+    private static string FormatMatchIdByNumber(int num) => num < 10 ? $"match_0{num}" : $"match_{num}";
 
     private static int ExtractMatchNumber(string? matchId)
     {
@@ -490,10 +487,7 @@ public class MatchesController : ControllerBase
                 var minReg = Math.Min(row.RegistrationId, row.MatchedRegistrationId.Value);
                 var maxReg = Math.Max(row.RegistrationId, row.MatchedRegistrationId.Value);
                 var pairKey = $"{row.EventCategory}::{minReg}_{maxReg}";
-                if (!seenPairs.Add(pairKey))
-                {
-                    continue;
-                }
+                if (!seenPairs.Add(pairKey)) continue;
             }
 
             var displayTeamName = !isDoubles
@@ -521,76 +515,6 @@ public class MatchesController : ControllerBase
         }
 
         return Ok(list);
-    }
-
-    [HttpDelete("registrations/{entryId:long}")]
-    public async Task<IActionResult> DeleteRegistration(long entryId)
-    {
-        await using var conn = new NpgsqlConnection(_connectionString);
-        await conn.OpenAsync();
-        await EnsureSchemaAsync(conn);
-
-        await using var tx = await conn.BeginTransactionAsync();
-        try
-        {
-            int? regId = null;
-            string? cat = null;
-            int? matchedRegId = null;
-
-            const string lookupSql = @"
-                SELECT registration_id, event_category, matched_registration_id
-                FROM registration_entries
-                WHERE id = @entry_id
-                LIMIT 1;";
-
-            await using (var lookupCmd = new NpgsqlCommand(lookupSql, conn, tx))
-            {
-                lookupCmd.Parameters.AddWithValue("entry_id", Convert.ToInt32(entryId));
-                await using var reader = await lookupCmd.ExecuteReaderAsync();
-                if (await reader.ReadAsync())
-                {
-                    regId = reader.GetInt32(0);
-                    cat = reader.IsDBNull(1) ? null : reader.GetString(1);
-                    matchedRegId = reader.IsDBNull(2) ? null : reader.GetInt32(2);
-                }
-            }
-
-            if (regId.HasValue && matchedRegId.HasValue && !string.IsNullOrWhiteSpace(cat))
-            {
-                const string clearPartnerSql = @"
-                    UPDATE registration_entries
-                    SET matched_registration_id = NULL,
-                        matched_partner_name = NULL
-                    WHERE registration_id = @matchedRegId
-                      AND event_category = @cat
-                      AND matched_registration_id = @regId;";
-
-                await using var clearCmd = new NpgsqlCommand(clearPartnerSql, conn, tx);
-                clearCmd.Parameters.AddWithValue("matchedRegId", matchedRegId.Value);
-                clearCmd.Parameters.AddWithValue("cat", cat);
-                clearCmd.Parameters.AddWithValue("regId", regId.Value);
-                await clearCmd.ExecuteNonQueryAsync();
-            }
-
-            const string sql = "DELETE FROM registration_entries WHERE id = @entry_id;";
-            await using var cmd = new NpgsqlCommand(sql, conn, tx);
-            cmd.Parameters.AddWithValue("entry_id", Convert.ToInt32(entryId));
-            var affected = await cmd.ExecuteNonQueryAsync();
-
-            if (affected == 0)
-            {
-                await tx.RollbackAsync();
-                return NotFound(new { message = "找不到該筆報名資料" });
-            }
-
-            await tx.CommitAsync();
-            return Ok(new { message = "已刪除報名資料", entryId });
-        }
-        catch (Exception ex)
-        {
-            await tx.RollbackAsync();
-            return StatusCode(500, new { message = $"刪除失敗：{ex.Message}" });
-        }
     }
 
     [HttpGet("draw-configs")]
