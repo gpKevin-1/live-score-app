@@ -2777,10 +2777,19 @@ onMounted(async () => {
     }
 
     .category-bar {
+        position: sticky;
+        top: 0;
+        z-index: 30;
         display: flex;
         gap: 8px;
         flex-wrap: wrap;
         margin-bottom: 16px;
+        padding: 10px 12px;
+        background: rgba(248, 250, 252, 0.94);
+        backdrop-filter: blur(8px);
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
     }
 
     .cat-pill {
