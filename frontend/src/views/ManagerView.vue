@@ -101,6 +101,19 @@ const copiedTarget = ref('')
 const isTimetableOpen = ref(false)
 const timetableSyncNonce = ref(0)
 
+// 非阻斷式訊息（自動消失、不用確認）
+const dispatchToast = ref('')
+let dispatchToastTimer = null
+
+const showDispatchToast = (message) => {
+      dispatchToast.value = message
+      if (dispatchToastTimer) clearTimeout(dispatchToastTimer)
+      dispatchToastTimer = setTimeout(() => {
+        dispatchToast.value = ''
+        dispatchToastTimer = null
+      }, 2600)
+}
+
 const cleanOriginUrl = computed(() =>
       (customBaseOrigin.value || '').trim().replace(/\/+$/, '')
 )
@@ -929,9 +942,9 @@ const generatePlayoffDraw = async () => {
         drawConfigsByCategory.value = updatedDrawMap
         safeStorageSet(STORAGE_DRAW_KEY, JSON.stringify(updatedDrawMap))
 
-          console.log('SAVE PLAYOFF:', category, playoffPayloadMatches)
+        console.log('SAVE PLAYOFF:', category, playoffPayloadMatches)
 
-          const res = await fetch(`${apiBaseUrl}/api/matches/draw-configs`, {
+        const res = await fetch(`${apiBaseUrl}/api/matches/draw-configs`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -943,10 +956,10 @@ const generatePlayoffDraw = async () => {
           })
         })
 
-          const respText = await res.text()
-          console.log('SAVE PLAYOFF RESP:', res.status, respText)
+        const respText = await res.text()
+        console.log('SAVE PLAYOFF RESP:', res.status, respText)
 
-        if (!res.ok) throw new Error(await res.text() || `HTTP ${res.status}`)
+        if (!res.ok) throw new Error(respText || `HTTP ${res.status}`)
 
         await syncUpdatedTimetableAfterPlayoffChange(category, updatedDrawMap)
         alert(`✅ 已更新「${category}」複賽對戰（${pairs.length} 場），並保留原時間表僅替換複賽隊伍！`)
@@ -1018,13 +1031,13 @@ const broadcastCourtUpdate = async (court, options = {}) => {
           console.error('廣播場地更新失敗:', err)
         }
       } else if (!options.silentNoConnection) {
-        alert('⚠️ SignalR 尚未連線到後端伺服器，無法同步資料！')
+        showDispatchToast('⚠️ SignalR 尚未連線，已先更新本機畫面')
       }
 }
 
 const dispatchDrawnMatchToCourt = async (drawnMatch, explicitCourtId = null, fallbackStageCode = '') => {
       if (isMatchAlreadyFinished(drawnMatch, fallbackStageCode)) {
-        alert(`⚠️ 此對戰（${drawnMatch.teamA} VS ${drawnMatch.teamB}）已存在於歷史紀錄，無法重複安排上場！`)
+        showDispatchToast(`⚠️ ${drawnMatch.teamA} VS ${drawnMatch.teamB} 已在歷史紀錄，無法重複上場`)
         return
       }
 
@@ -1062,19 +1075,24 @@ const dispatchDrawnMatchToCourt = async (drawnMatch, explicitCourtId = null, fal
       safeStorageRemove(STORAGE_CLEARED_KEY)
       isClearedBefore.value = false
 
-      await broadcastCourtUpdate(court)
+      await broadcastCourtUpdate(court, { silentNoConnection: true })
       nextAutoMatchId.value = computeNextMatchId()
+
+      showDispatchToast(
+        `✅ 已將「${court.teamA} VS ${court.teamB}」帶入${court.name}（${court.matchId}）`
+      )
 }
 
 const addDrawnMatchToWaitingQueue = (drawnMatch, fallbackStageCode = '') => {
       if (isMatchAlreadyFinished(drawnMatch, fallbackStageCode)) {
-        alert(`⚠️ 此對戰（${drawnMatch.teamA} VS ${drawnMatch.teamB}）已存在於歷史紀錄，無法再加入等待區！`)
+        showDispatchToast(`⚠️ ${drawnMatch.teamA} VS ${drawnMatch.teamB} 已在歷史紀錄，無法加入等待區`)
         return
       }
 
       const stageCode = resolveMatchStageCode(drawnMatch, fallbackStageCode)
+      const matchId = computeNextMatchId()
       waitingMatches.value.push({
-        id: computeNextMatchId(),
+        id: matchId,
         eventCategory: drawnMatch.eventCategory || selectedEventTab.value,
         round:
           drawnMatch.round ||
@@ -1090,11 +1108,13 @@ const addDrawnMatchToWaitingQueue = (drawnMatch, fallbackStageCode = '') => {
       safeStorageRemove(STORAGE_CLEARED_KEY)
       isClearedBefore.value = false
       nextAutoMatchId.value = computeNextMatchId()
+
+      showDispatchToast(`📥 已將「${drawnMatch.teamA} VS ${drawnMatch.teamB}」加入等待區（${matchId}）`)
 }
 
 const handleTimetableDispatchToCourt = async (drawnMatch, courtId) => {
       await dispatchDrawnMatchToCourt(drawnMatch, courtId)
-      isTimetableOpen.value = false
+      // 不關閉時間表，方便連續帶入人員到各場地
 }
 
 const enrichedHistory = computed(() => {
@@ -1255,6 +1275,10 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(async () => {
+      if (dispatchToastTimer) {
+        clearTimeout(dispatchToastTimer)
+        dispatchToastTimer = null
+      }
       if (connection) {
         try {
           await connection.stop()
@@ -1464,8 +1488,12 @@ const assignMatchToCourt = async (court, waitingMatch) => {
       court.isReadyForReferee = false
 
       waitingMatches.value = waitingMatches.value.filter((m) => m.id !== waitingMatch.id)
-      await broadcastCourtUpdate(court)
+      await broadcastCourtUpdate(court, { silentNoConnection: true })
       nextAutoMatchId.value = computeNextMatchId()
+
+      showDispatchToast(
+        `✅ 已將「${court.teamA} VS ${court.teamB}」帶入${court.name}（${court.matchId}）`
+      )
 }
 
 const confirmReadyForReferee = async (court) => {
@@ -2106,6 +2134,14 @@ const formatShortCourtLabel = (court, idx) => {
                                 @close="isTimetableOpen = false"
                                 @dispatch-to-court="handleTimetableDispatchToCourt"
                                 @add-to-queue="addDrawnMatchToWaitingQueue" />
+
+        <Teleport to="body">
+            <Transition name="toast-fade">
+                <div v-if="dispatchToast" class="dispatch-toast" role="status" aria-live="polite">
+                    {{ dispatchToast }}
+                </div>
+            </Transition>
+        </Teleport>
     </div>
 </template>
 
@@ -3188,6 +3224,34 @@ const formatShortCourtLabel = (court, idx) => {
     button:disabled {
         opacity: 0.55;
         cursor: not-allowed;
+    }
+
+    .dispatch-toast {
+        position: fixed;
+        right: 24px;
+        bottom: 24px;
+        z-index: 9999;
+        background: #0f172a;
+        color: #f8fafc;
+        border: 1px solid #334155;
+        border-left: 4px solid #22c55e;
+        padding: 12px 16px;
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 600;
+        box-shadow: 0 10px 25px rgba(15, 23, 42, 0.28);
+        pointer-events: none;
+    }
+
+    .toast-fade-enter-active,
+    .toast-fade-leave-active {
+        transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    .toast-fade-enter-from,
+    .toast-fade-leave-to {
+        opacity: 0;
+        transform: translateY(8px);
     }
 
     @media (max-width: 960px) {
