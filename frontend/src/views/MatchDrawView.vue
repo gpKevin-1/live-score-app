@@ -1703,73 +1703,89 @@ const fetchDrawConfigsFromDb = async () => {
       }
 }
 
-// 將已完賽複賽場次的勝方回填至後續輪次（如複賽1、複賽2 勝方 -> 複賽3）
-const syncPlayoffWinnersIntoMatches = (category, playoffMatches = []) => {
-      const list = Array.isArray(playoffMatches)
+// 將已完賽複賽場次的勝方，依照籤表樹狀結構回填至後續輪次（支援任意場數與輪空）
+const syncPlayoffWinnersIntoMatches = (category, playoffMatches = [], cfg = null) => {
+    const list = Array.isArray(playoffMatches)
         ? playoffMatches.map((m, idx) => ({
-          ...m,
-          playoffNumber: Number(m.playoffNumber || idx + 1)
+            ...m,
+            playoffNumber: Number(m.playoffNumber || idx + 1)
         }))
         : []
-      if (list.length === 0) return { matches: list, changed: false }
+    if (list.length === 0) return { matches: list, changed: false }
 
-      const winnerByPlayoffNo = new Map()
-      list.forEach((m, idx) => {
-        const info = getPlayoffMatchScoreInfo(m, idx)
-        if (info?.winner && !isPlaceholderParticipant(info.winner)) {
-          winnerByPlayoffNo.set(m.playoffNumber, info.winner)
+    const activeCfg = cfg || drawConfigsByCategory.value[category] || {}
+    const seedCount = Math.max(0, Number(activeCfg?.playoffConfig?.seedCount ?? playoffSeedCount.value) || 0)
+    const activeMode = activeCfg?.playoffConfig?.placementMode || playoffPlacementMode.value
+    const activeSeedKeys = activeCfg?.playoffConfig?.drawnSeedKeys || drawnSeedKeys.value
+    const activeChallengerKeys = activeCfg?.playoffConfig?.drawnSlotOrderKeys || drawnSlotOrderKeys.value
+
+    // 透過既有的樹狀結構計算每一場「真正的」來源隊伍
+    const { matches: bracketMatches } = buildPlayoffBracketAndMatches(
+        category,
+        qualifierSlotOptions.value,
+        seedCount,
+        activeSeedKeys,
+        activeChallengerKeys,
+        activeMode,
+        list
+    )
+
+    const expectedByNo = new Map()
+    bracketMatches.forEach((bm) => {
+        expectedByNo.set(Number(bm.playoffNumber), bm)
+    })
+
+    let changed = false
+    const next = list.map((m) => {
+        const pNo = Number(m.playoffNumber)
+        const expected = expectedByNo.get(pNo)
+        if (!expected) return m
+
+        const nextA = expected.teamA || m.teamA
+        const nextB = expected.teamB || m.teamB
+
+        if (nextA !== m.teamA || nextB !== m.teamB) {
+            changed = true
         }
-      })
 
-      let changed = false
-      const next = list.map((m, idx) => {
-        const pNo = m.playoffNumber
-        const expectedA = winnerByPlayoffNo.get(pNo * 2 - 1)
-        const expectedB = winnerByPlayoffNo.get(pNo * 2)
-        const fallbackA = idx === list.length - 1 && list.length >= 3 ? winnerByPlayoffNo.get(1) : ''
-        const fallbackB = idx === list.length - 1 && list.length >= 3 ? winnerByPlayoffNo.get(2) : ''
-
-        const nextA = isPlaceholderParticipant(m.teamA) ? (expectedA || fallbackA || m.teamA) : m.teamA
-        const nextB = isPlaceholderParticipant(m.teamB) ? (expectedB || fallbackB || m.teamB) : m.teamB
-
-        if (nextA !== m.teamA || nextB !== m.teamB) changed = true
         return {
-          ...m,
-          eventCategory: m.eventCategory || category,
-          teamA: nextA,
-          teamB: nextB
+            ...m,
+            eventCategory: m.eventCategory || category,
+            teamA: nextA,
+            teamB: nextB
         }
-      })
+    })
 
-      return { matches: next, changed }
+    return { matches: next, changed }
 }
 
 const refreshPlayoffSection = async () => {
-      if (isRefreshingPlayoff.value) return
-      isRefreshingPlayoff.value = true
-      try {
+    if (isRefreshingPlayoff.value) return
+    isRefreshingPlayoff.value = true
+    try {
         await Promise.all([
-          fetchDrawConfigsFromDb(),
-          fetchMatchHistory()
+            fetchDrawConfigsFromDb(),
+            fetchMatchHistory()
         ])
 
         const cat = selectedCategory.value
         const cfg = drawConfigsByCategory.value[cat]
         if (cfg && Array.isArray(cfg.playoffMatches) && cfg.playoffMatches.length > 0) {
-          const { matches, changed } = syncPlayoffWinnersIntoMatches(cat, cfg.playoffMatches)
-          if (changed) {
-            const poRes = await persistOnlyPlayoffToDb(cat, matches, cfg)
-            if (poRes.ok) {
-              await patchPlayoffTeamsOnlyInTimetables(cat, matches)
-              await fetchDrawConfigsFromDb()
+            // 傳入第三個參數 cfg
+            const { matches, changed } = syncPlayoffWinnersIntoMatches(cat, cfg.playoffMatches, cfg)
+            if (changed) {
+                const poRes = await persistOnlyPlayoffToDb(cat, matches, cfg)
+                if (poRes.ok) {
+                    await patchPlayoffTeamsOnlyInTimetables(cat, matches)
+                    await fetchDrawConfigsFromDb()
+                }
             }
-          }
         }
 
         statusMessage.value = `🔄 已刷新「${cat}」複賽對戰與完賽狀態。`
-      } finally {
+    } finally {
         isRefreshingPlayoff.value = false
-      }
+    }
 }
 
 const persistOnlyPrelimToDb = async (categoryConfig) => {
